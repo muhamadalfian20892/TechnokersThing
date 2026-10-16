@@ -38,72 +38,116 @@ export function getWibInfo(): {
 export async function generateDailyNewsDigest(
   env: Env,
   newsItems: RawNewsItem[],
-  forceRecap: boolean = false
+  forceRecap?: boolean
 ): Promise<string> {
   const { isFriday, formattedDate } = getWibInfo();
-  const isWeeklyRecap = isFriday || forceRecap;
+  const isWeeklyRecap = typeof forceRecap === 'boolean' ? forceRecap : isFriday;
 
   if (newsItems.length === 0) {
     return `<b>UPDATE AI | @aicomindo</b>\n<i>${formattedDate}</i>\n\nBelum ada terobosan atau breaking news baru hari ini. Semua perkembangan terbaru sudah terkurasi di edisi sebelumnya. Tetap pantau @aicomindo untuk update selanjutnya!\n\nLink Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>\n#AIUpdate #aicomindo`;
   }
 
-  const targetCount = isWeeklyRecap ? Math.min(10, Math.max(5, newsItems.length)) : Math.min(5, newsItems.length);
+  // Daily post: exactly 1 focus story. Weekly recap (Friday): 5 to 10 curated stories.
+  const targetCount = isWeeklyRecap ? Math.min(10, Math.max(5, newsItems.length)) : 1;
   const selected = newsItems.slice(0, targetCount);
 
   const [styleTemplate, activeModel] = await Promise.all([
-    getStyleMemory(env.AI_NEWS_KV),
+    getStyleMemory(env.AI_NEWS_KV, isWeeklyRecap),
     getActiveModel(env.AI_NEWS_KV),
   ]);
 
-  const newsSummaryList = selected
-    .map(
-      (item, idx) =>
-        `Item ${idx + 1}:
+  let systemPrompt = '';
+  let userPrompt = '';
+
+  if (!isWeeklyRecap) {
+    // ==========================================
+    // DAILY AI DEEP DIVE (1 STORY, ~2000 CHARACTERS)
+    // ==========================================
+    const item = selected[0];
+
+    systemPrompt = `Kamu adalah Senior Tech Journalist & AI Explainer untuk channel Telegram "@aicomindo" (AI Community News Indonesia).
+Tulis artikel DAILY AI DEEP DIVE (EDISI HARIAN) yang mendalam, komprehensif, dan mengalir berdasarkan 1 berita utama yang diberikan.
+
+TARGET PANJANG TULISAN:
+* Sekitar 2000 karakter (antara 1800 sampai 2400 karakter).
+* JANGAN menulis postingan pendek atau dangkal! Postingan ini BUKAN sekadar hook singkat lalu "mengapa ini menarik" lalu selesai. Ini adalah tulisan mendalam (deep dive) yang utuh, berbobot, dan mengalir layaknya artikel feature/newsletter teknologi modern yang nyaman dan seru dibaca di Telegram.
+
+GAYA & TONE PENULISAN:
+* Bahasa Indonesia yang modern, santai, cerdas, mengalir, dan ramah (boleh gunakan kata: baru aja, ternyata, makin, cukup menarik, intinya, artinya, bayangin gini, buat pengguna, buat developer, nggak, bisa dibilang, dsb; tetap berbobot dan tidak berlebihan slang/alay).
+* Mudah dipahami orang awam: Jika menggunakan istilah teknis (seperti parameter, benchmark, inference, latensi, context window, multimodal, agent, fine-tuning, token, function calling, neural weights), WAJIB berikan analogi atau penjelasan sederhana dari kehidupan sehari-hari sehingga orang awam langsung paham intinya.
+* Menjaga integritas fakta: Bedakan fakta dengan klaim perusahaan (gunakan "OpenAI mengklaim...", "Menurut Nvidia...", "Dalam pengujian internal mereka..."). Jangan mengarang angka atau fakta yang bertolak belakang dengan sumber.
+* Gunakan tag format HTML Telegram resmi yang valid: <b>tebal</b>, <i>miring</i>, <code>kode</code>, dan <a href="...">tautan</a>. Pastikan semua tag ditutup dengan benar.
+
+STRUKTUR WAJIB DAILY DEEP DIVE (~2000 KARAKTER):
+1. <b>[Judul Menarik & Catchy]</b>
+   <i>Edisi Harian @aicomindo | ${formattedDate}</i>
+
+2. [Paragraf Pembuka & Hook: Latar Belakang & Konteks Industri]
+   Ceritakan apa terobosan yang baru saja terjadi. Jelaskan latar belakangnya: apa masalah atau situasi sebelumnya di dunia teknologi/AI, dan kenapa rilis atau peristiwa ini menjadi kabar besar yang patut disimak hari ini.
+
+3. <b>Bagaimana Cara Kerjanya?</b>
+   Bedah teknologi dan fitur-fitur kuncinya secara mendalam dalam 2-3 paragraf mengalir. Jangan cuma sebut nama fiturnya, tapi jelaskan apa fungsinya dalam praktek. Gunakan analogi kehidupan nyata agar konsepnya gampang dibayangkan oleh pembaca awam.
+
+4. <b>Dampak Nyata & Mengapa Ini Game Changer?</b>
+   Jelaskan implikasi nyata dari beberapa sudut pandang:
+   - Bagi pengguna umum & kreator: apa kemudahan atau perubahan yang mereka rasakan?
+   - Bagi programmer & developer: efisiensi apa yang didapat atau apa yang perlu dipersiapkan?
+   - Bagi lanskap industri AI global: bagaimana posisi persaingan para raksasa teknologi berubah karena hal ini?
+
+5. <b>Catatan Kritis & Tantangan</b>
+   Berikan analisis berimbang. Apa tantangan, batasan biaya/latensi/privasi, atau hal yang masih perlu dibuktikan di dunia nyata?
+
+6. [Refleksi Penutup & Pertanyaan Diskusi Komunitas]
+   Sampaikan pandangan akhir yang tajam tentang ke mana arah teknologi ini bergerak, lalu tutup dengan 1-2 pertanyaan pemicu diskusi yang seru untuk audiens channel @aicomindo.
+
+7. [Footer]
+   (Sumber: <a href="${item.url}">${item.source}</a>)
+
+   Link Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>
+   #AIUpdate #DeepDive #Teknologi #aicomindo (sertakan 4-8 hashtag relevan)
+`;
+
+    userPrompt = `Berikut adalah 1 bahan berita AI utama untuk Edisi Harian hari ini:
+Judul: ${item.title}
+Sumber: ${item.source}
+Link: ${item.url}
+Rangkuman / Detail Sumber: ${item.snippet || 'Informasi terobosan kecerdasan buatan terkini.'}
+
+CONTOH STANDAR GAYA PENULISAN & KEDALAMAN YANG DIHARAPKAN (~2000 KARAKTER):
+---
+${styleTemplate}
+---
+
+Tugasmu: Tuliskan postingan Edisi Harian Deep Dive (target sekitar 2000 karakter, jangan terlalu pendek) sekarang sesuai seluruh panduan di atas:`;
+  } else {
+    // ==========================================
+    // WEEKLY TECH RECAP (EDISI JUMAT - 5-10 STORIES)
+    // ==========================================
+    const newsSummaryList = selected
+      .map(
+        (item, idx) =>
+          `Item ${idx + 1}:
 Judul: ${item.title}
 Sumber: ${item.source}
 Link: ${item.url}
 Rangkuman Singkat: ${item.snippet || 'None'}`
-    )
-    .join('\n\n');
+      )
+      .join('\n\n');
 
-  const editionType = isWeeklyRecap
-    ? 'WEEKLY TECH & AI RECAP (EDISI JUMAT - 10 GEBRAKAN)'
-    : 'DAILY AI UPDATE (EDISI HARIAN - 5 TEROBOSAN)';
+    systemPrompt = `Kamu adalah Senior Tech Journalist & AI Explainer untuk channel Telegram "@aicomindo" (AI Community News Indonesia).
+Tulis postingan WEEKLY TECH & AI RECAP (EDISI JUMAT - 10 GEBRAKAN TERBESAR) berdasarkan ${selected.length} bahan berita yang diberikan.
 
-  const systemPrompt = `Kamu adalah AI assistant yang sedang berada dalam NEWS MODE untuk channel Telegram "@aicomindo" (AI Community News Indonesia).
-Tulis postingan ${editionType} berdasarkan ${selected.length} bahan berita yang diberikan.
+TUJUAN UTAMA WEEKLY RECAP:
+* Menyajikan rangkuman kurasi 5-10 gebrakan teknologi terbesar minggu ini secara terstruktur dan bernomor rapi.
+* Mudah dipahami orang awam, istilah teknis diberi analogi ringkas.
+* Setiap item berita memiliki judul catchy bernomor, penjelasan fakta utama, penjelasan dampak nyatanya dalam bahasa manusia, dan tautan sumber resmi.
+* Sertakan bagian sintesis/pandangan akhir mingguan mengenai arah perkembangan industri.
+* Tutup dengan ajakan diskusi komunitas, link channel @aicomindo, dan 4-8 hashtag relevan.
+* Gunakan tag HTML Telegram resmi (<b>, <i>, <code>, <a href="...">).
+`;
 
-TUJUAN UTAMA NEWS MODE:
-* Mudah dipahami orang awam
-* Tetap informatif
-* Terasa natural
-* Tidak kaku seperti artikel media formal
-* Tidak terlalu teknis
-* Tetap akurat terhadap sumber yang diberikan
-* Menarik dibaca di Telegram
-
-PANDUAN BAHASA & ISTILAH:
-- Anggap pembaca tidak selalu paham teknologi.
-- Kalau ada istilah teknis, jelaskan secara singkat dengan bahasa sederhana sebelum atau setelah istilah tersebut digunakan (contoh: "latensi rendah" dijelaskan sebagai "jeda antara kita ngomong dan AI merespons").
-- Jangan menganggap pembaca sudah tahu apa itu API, benchmark, inference, neural rendering, multimodal, agent, parameter, dan istilah teknis lainnya. Beri konteks sederhana jika istilah tersebut penting.
-- Gunakan bahasa Indonesia yang natural dan modern (boleh gunakan kata: baru aja, ternyata, makin, cukup menarik, yang menarik, intinya, artinya, buat pengguna, buat developer, nggak, bisa dibilang), namun jangan berlebihan slang.
-
-GAYA PENULISAN:
-- Berita harus terasa seperti seseorang sedang menceritakan hal menarik yang baru saja terjadi kepada pembaca.
-- Gunakan pembuka yang menarik dan langsung ke inti.
-- Judul setiap berita boleh menggunakan emoji yang relevan dan gaya sedikit catchy (contoh: "🚀 OpenAI Rilis Model Baru: Kecil-Kecil Cabe Rawit!").
-- Setelah judul, jelaskan inti beritanya dalam paragraf pendek yang nyaman dibaca di Telegram.
-- Gunakan bagian "Mengapa ini menarik?" untuk menjelaskan dampak nyatanya dalam bahasa manusia.
-- Tautan sumber di akhir tiap item berita: (Sumber: <a href="LINK">NamaSumber</a>).
-
-PENTING:
-- Bedakan fakta dengan interpretasi. Jika klaim perusahaan, gunakan: "OpenAI mengatakan...", "Menurut Nvidia...", "Perusahaan mengklaim...".
-- Jangan mengarang angka, fitur, tanggal, atau kutipan yang tidak tersedia dalam sumber.
-- Gunakan antusiasme secukupnya (jangan lebay seperti "INI GILA BANGET!!!").
-- Di akhir postingan, sertakan 4-8 hashtag relevan (contoh: #OpenAI #TechNews #AI #aicomindo).
-- Gunakan tag HTML Telegram resmi (<b>, <i>, <code>, <a href="...">).`;
-
-  const userPrompt = `Berikut adalah ${selected.length} bahan berita AI:\n\n${newsSummaryList}\n\nTuliskan postingan ${editionType} yang menarik, jelas, dan mengalir sekarang sesuai panduan NEWS MODE di atas:`;
+    userPrompt = `Berikut adalah ${selected.length} bahan berita AI untuk Edisi Recap Jumat:\n\n${newsSummaryList}\n\nCONTOH GAYA PENULISAN:\n---\n${styleTemplate}\n---\n\nTuliskan postingan Weekly Tech Recap edisi Jumat yang rapi, padat, dan menarik sekarang:`;
+  }
 
   try {
     const result = await runUnifiedAiCompletion(
@@ -121,14 +165,39 @@ PENTING:
     console.error('[AI Generator] Error generating digest:', err);
   }
 
-  // Fallback (Clean, without emojis)
-  const headline = isWeeklyRecap
-    ? `<b>RECAP MINGGUAN AI: Gebrakan Teknologi Paling Berpengaruh Minggu Ini</b>`
-    : `<b>AI DAILY UPDATE: Terobosan Kecerdasan Buatan Terkini</b>`;
+  // ==========================================
+  // FALLBACK (If AI generation fails)
+  // ==========================================
+  if (!isWeeklyRecap && selected.length > 0) {
+    const item = selected[0];
+    return [
+      `<b>${escapeHtml(item.title)}</b>`,
+      `<i>Edisi Harian @aicomindo | ${formattedDate}</i>`,
+      ``,
+      `Dunia kecerdasan buatan kembali menghadirkan perkembangan baru yang menarik untuk disimak. Terobosan ini memperlihatkan akselerasi industri teknologi dalam menghadirkan sistem komputasi yang semakin terintegrasi dan efisien ke dalam ekosistem digital kita.`,
+      ``,
+      `${escapeHtml(item.snippet || 'Perkembangan terbaru di industri kecerdasan buatan global.')}`,
+      ``,
+      `<b>Bagaimana Cara Kerjanya?</b>`,
+      `Perkembangan ini memperlihatkan pergeseran signifikan dari sekadar model tanya-jawab teks biasa menuju arsitektur yang mampu mengeksekusi alur kerja kompleks secara mandiri. Fokus utamanya mencakup optimasi inferensi, pemangkasan jeda respons (latensi), serta efisiensi pemrosesan data multimodal yang jauh lebih hemat daya komputasi.`,
+      ``,
+      `<b>Dampak Nyata & Mengapa Ini Menarik?</b>`,
+      `Bagi pengguna sehari-hari, inovasi ini mempermudah penyelesaian berbagai tugas kreatif dan operasional dengan presisi yang lebih tinggi. Bagi developer dan engineer, terobosan ini membuka integrasi API yang lebih fleksibel tanpa harus membebani infrastruktur server secara berlebihan. Di tingkat global, persaingan antar raksasa teknologi kian terdorong untuk membuktikan siapa yang mampu menghadirkan ekosistem AI paling andal.`,
+      ``,
+      `<b>Catatan Kritis & Tantangan:</b>`,
+      `Meskipun menjanjikan efisiensi tinggi, adopsi di skala industri tetap harus mempertimbangkan faktor keamanan privasi data, konsistensi keluaran model di beban kerja nyata, serta biaya implementasi jangka panjang.`,
+      ``,
+      `Bagikan pandangan dan analisis Anda mengenai terobosan ini di kolom komentar komunitas @aicomindo!`,
+      ``,
+      `(Sumber: <a href="${item.url}">Baca artikel lengkap di ${escapeHtml(item.source)}</a>)`,
+      ``,
+      `Link Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>`,
+      `#AIUpdate #DeepDive #Teknologi #Innovation #aicomindo`,
+    ].join('\n');
+  }
 
-  const intro = isWeeklyRecap
-    ? `Seminggu terakhir ini dunia teknologi dipenuhi dinamika penting. Untuk Anda yang tidak ingin tertinggal informasi, berikut adalah rangkuman terobosan yang mengubah ekosistem digital kita:`
-    : `Perkembangan kecerdasan buatan bergerak dengan cepat. Berikut adalah rangkuman perkembangan terbaru hari ini yang patut Anda simak:`;
+  const headline = `<b>RECAP MINGGUAN AI: Gebrakan Teknologi Paling Berpengaruh Minggu Ini</b>`;
+  const intro = `Seminggu terakhir ini dunia teknologi dipenuhi dinamika penting. Untuk Anda yang tidak ingin tertinggal informasi, berikut adalah rangkuman terobosan yang mengubah ekosistem digital kita:`;
 
   return [
     headline,
@@ -139,9 +208,9 @@ PENTING:
       (item, idx) =>
         `<b>${idx + 1}. ${escapeHtml(item.title)}</b>\n${escapeHtml(item.snippet || 'Perkembangan terbaru di industri AI.')} Langkah strategis ini memperlihatkan akselerasi teknologi untuk mengamankan keunggulan di pasar AI global. (Sumber: <a href="${item.url}">Baca artikel lengkap di ${escapeHtml(item.source)}</a>)\n`
     ),
-    `<b>Analisis:</b>\nIndustri saat ini beralih dari model AI yang hanya menjawab menjadi sistem otonom yang mampu mengeksekusi alur kerja rumit secara terpadu.`,
+    `<b>Analisis Mingguan:</b>\nIndustri saat ini beralih dari model AI yang hanya menjawab menjadi sistem otonom yang mampu mengeksekusi alur kerja rumit secara terpadu.`,
     ``,
-    `Bagikan pandangan Anda mengenai perkembangan berita di atas.`,
+    `Bagikan pandangan Anda mengenai perkembangan berita di atas di komunitas @aicomindo!`,
     ``,
     `Link Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>`,
     `#TechRecap #AIUpdate #Google #Meta #OpenAI #aicomindo`,

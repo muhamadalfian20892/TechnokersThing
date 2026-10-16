@@ -67,99 +67,120 @@ import { transcribeAudio } from './news/transcriber';
 // Pipeline to execute daily news posting to the channel
 export async function executeDailyNewsPosting(
   env: Env,
-  force: boolean = false
+  force: boolean = false,
+  forceRecap?: boolean
 ): Promise<{
   success: boolean;
   postedCount: number;
   message: string;
 }> {
-  const { dateStr, isFriday, formattedDate } = getWibInfo();
-  console.log(`[Scheduler] Checking daily post pipeline for ${formattedDate} (${dateStr} WIB)...`);
+  try {
+    const { dateStr, isFriday, formattedDate } = getWibInfo();
+    const shouldRecap = typeof forceRecap === 'boolean' ? forceRecap : isFriday;
+    console.log(`[Scheduler] Checking daily post pipeline for ${formattedDate} (${dateStr} WIB, shouldRecap=${shouldRecap})...`);
 
-  // 1. Check if posting has been paused by admin
-  const paused = await isPostingPaused(env.AI_NEWS_KV);
-  if (paused && !force) {
-    console.log('[Scheduler] Posting is currently PAUSED by admin. Skipping post.');
+    // 1. Check if posting has been paused by admin
+    const paused = await isPostingPaused(env.AI_NEWS_KV);
+    if (paused && !force) {
+      console.log('[Scheduler] Posting is currently PAUSED by admin. Skipping post.');
+      return {
+        success: false,
+        postedCount: 0,
+        message: 'Posting dibatalkan: Jadwal sedang di-pause oleh admin via /stop_posting.',
+      };
+    }
+
+    // 2. Strict One-Post-Per-Day Lock
+    const alreadyPosted = await hasPostedToday(env.AI_NEWS_KV, dateStr);
+    if (alreadyPosted && !force) {
+      console.log(`[Scheduler] Already posted digest today (${dateStr}). Skipping.`);
+      return {
+        success: false,
+        postedCount: 0,
+        message: `Posting dibatalkan: Digest untuk hari ini (${formattedDate}) sudah pernah diposting.`,
+      };
+    }
+
+    console.log('[Scheduler] Fetching latest AI news...');
+    const [candidates, injected] = await Promise.all([
+      fetchLatestAINews(),
+      getInjectedNews(env.AI_NEWS_KV),
+    ]);
+
+    const mergedNews = [...injected, ...candidates];
+    const unposted = await filterUnpostedNews(env.AI_NEWS_KV, mergedNews);
+
+    const targetCount = shouldRecap ? 10 : 1;
+    let itemsToPost = unposted.slice(0, targetCount);
+
+    if (itemsToPost.length < (shouldRecap ? 5 : 1) && mergedNews.length > 0) {
+      itemsToPost = mergedNews.slice(0, targetCount);
+    }
+
+    if (itemsToPost.length === 0) {
+      return {
+        success: false,
+        postedCount: 0,
+        message: 'Tidak ada berita AI yang dapat diposting saat ini.',
+      };
+    }
+
+    // Generate in-depth narrative digest
+    console.log(`[Scheduler] Generating digest for ${itemsToPost.length} items (shouldRecap=${shouldRecap})...`);
+    const digestHtml = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
+
+    // Publish to Telegram Channel
+    console.log(`[Scheduler] Publishing to channel ${env.CHANNEL_ID}...`);
+    const sendRes = await sendTelegramMessage(env.TELEGRAM_TOKEN, env.CHANNEL_ID, digestHtml);
+
+    if (sendRes.ok) {
+      console.log(`[Scheduler] Successfully posted to ${env.CHANNEL_ID}`);
+      await markPostedToday(env.AI_NEWS_KV, dateStr);
+
+      if (itemsToPost.length > 0) {
+        await recordPostedNews(
+          env.AI_NEWS_KV,
+          itemsToPost,
+          shouldRecap
+            ? `Weekly Recap (${formattedDate})`
+            : `Daily Deep Dive: ${itemsToPost[0]?.title || 'Update'} (${formattedDate})`
+        );
+      }
+
+      if (injected.length > 0) {
+        await clearInjectedNews(env.AI_NEWS_KV);
+      }
+
+      // Syndicate to active connectors (Blogger, Webhook, etc.)
+      const headline = shouldRecap
+        ? `Weekly Tech Recap: 10 Gebrakan AI & Teknologi Terbesar (${formattedDate})`
+        : `Daily AI Deep Dive: ${itemsToPost[0]?.title || 'Sorotan Teknologi Terkini'} (${formattedDate})`;
+      const syndicateLogs = await syndicateDigestToConnectors(env.AI_NEWS_KV, headline, digestHtml);
+      if (syndicateLogs.length > 0) {
+        console.log('[Scheduler] Syndication results:', syndicateLogs.join('; '));
+      }
+
+      return {
+        success: true,
+        postedCount: itemsToPost.length,
+        message: `Digest berhasil diposting ke ${env.CHANNEL_ID} (${shouldRecap ? 'Edisi Recap Jumat' : 'Edisi Harian Deep Dive (1 Berita Utama)'}).${
+          syndicateLogs.length > 0 ? ` Terdistribusi ke ${syndicateLogs.length} konektor.` : ''
+        }`,
+      };
+    } else {
+      console.error('[Scheduler] Failed to send to channel:', sendRes.description);
+      return {
+        success: false,
+        postedCount: 0,
+        message: `Gagal mengirim ke channel: ${sendRes.description}`,
+      };
+    }
+  } catch (err: any) {
+    console.error('[Scheduler] Error in executeDailyNewsPosting:', err);
     return {
       success: false,
       postedCount: 0,
-      message: 'Posting dibatalkan: Jadwal sedang di-pause oleh admin via /stop_posting.',
-    };
-  }
-
-  // 2. Strict One-Post-Per-Day Lock
-  const alreadyPosted = await hasPostedToday(env.AI_NEWS_KV, dateStr);
-  if (alreadyPosted && !force) {
-    console.log(`[Scheduler] Already posted digest today (${dateStr}). Skipping.`);
-    return {
-      success: false,
-      postedCount: 0,
-      message: `Posting dibatalkan: Digest untuk hari ini (${formattedDate}) sudah pernah diposting.`,
-    };
-  }
-
-  console.log('[Scheduler] Fetching latest AI news...');
-  const [candidates, injected] = await Promise.all([
-    fetchLatestAINews(),
-    getInjectedNews(env.AI_NEWS_KV),
-  ]);
-
-  const mergedNews = [...injected, ...candidates];
-  const unposted = await filterUnpostedNews(env.AI_NEWS_KV, mergedNews);
-
-  const targetCount = isFriday ? 10 : 5;
-  let itemsToPost = unposted.slice(0, targetCount);
-
-  if (itemsToPost.length < (isFriday ? 5 : 3) && mergedNews.length > 0) {
-    itemsToPost = mergedNews.slice(0, targetCount);
-  }
-
-  // Generate in-depth narrative digest
-  console.log(`[Scheduler] Generating digest for ${itemsToPost.length} items (isFriday=${isFriday})...`);
-  const digestHtml = await generateDailyNewsDigest(env, itemsToPost, isFriday);
-
-  // Publish to Telegram Channel
-  console.log(`[Scheduler] Publishing to channel ${env.CHANNEL_ID}...`);
-  const sendRes = await sendTelegramMessage(env.TELEGRAM_TOKEN, env.CHANNEL_ID, digestHtml);
-
-  if (sendRes.ok) {
-    console.log(`[Scheduler] Successfully posted to ${env.CHANNEL_ID}`);
-    await markPostedToday(env.AI_NEWS_KV, dateStr);
-
-    if (itemsToPost.length > 0) {
-      await recordPostedNews(
-        env.AI_NEWS_KV,
-        itemsToPost,
-        isFriday ? `Weekly Recap (${formattedDate})` : `Daily Update (${formattedDate})`
-      );
-    }
-
-    if (injected.length > 0) {
-      await clearInjectedNews(env.AI_NEWS_KV);
-    }
-
-    // Syndicate to active connectors (Blogger, Webhook, etc.)
-    const headline = isFriday
-      ? `Weekly Tech Recap: 10 Gebrakan AI & Teknologi Terbesar (${formattedDate})`
-      : `Daily AI Update: 5 Terobosan Terpanas (${formattedDate})`;
-    const syndicateLogs = await syndicateDigestToConnectors(env.AI_NEWS_KV, headline, digestHtml);
-    if (syndicateLogs.length > 0) {
-      console.log('[Scheduler] Syndication results:', syndicateLogs.join('; '));
-    }
-
-    return {
-      success: true,
-      postedCount: itemsToPost.length,
-      message: `Digest berhasil diposting ke ${env.CHANNEL_ID} (${isFriday ? 'Edisi Recap Jumat' : 'Edisi Harian'}).${
-        syndicateLogs.length > 0 ? ` Terdistribusi ke ${syndicateLogs.length} konektor.` : ''
-      }`,
-    };
-  } else {
-    console.error('[Scheduler] Failed to send to channel:', sendRes.description);
-    return {
-      success: false,
-      postedCount: 0,
-      message: `Gagal mengirim ke channel: ${sendRes.description}`,
+      message: `Terjadi error internal saat menyusun/mengirim berita: ${err?.message || String(err)}`,
     };
   }
 }
@@ -261,6 +282,7 @@ export default {
             hasPostedToday: postedToday,
             todayDateWIB: `${formattedDate} (${dateStr})`,
             isFridayWeeklyRecap: isFriday,
+            todayEditionFormat: isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)',
           },
           usageMetrics: usage,
           kvMemory: {
@@ -323,14 +345,16 @@ export default {
       const isAuth = await verifyDashboardSession(env.AI_NEWS_KV, sessionToken);
       if (!isAuth) return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
       const { isFriday, formattedDate } = getWibInfo();
+      const forceRecap = url.searchParams.get('recap') === 'true';
+      const shouldRecap = isFriday || forceRecap;
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
-      const targetCount = isFriday ? 10 : 5;
+      const targetCount = shouldRecap ? 10 : 1;
       const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
-      const digestHtml = await generateDailyNewsDigest(env, itemsToPost, isFriday);
+      const digestHtml = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
       return Response.json({
-        mode: isFriday ? 'WEEKLY RECAP (Jumat - 10 Gebrakan)' : 'DAILY AI UPDATE (5 Terobosan)',
+        mode: shouldRecap ? 'WEEKLY RECAP (Jumat - 10 Gebrakan)' : 'DAILY AI DEEP DIVE (1 Berita Utama ~2000 Karakter)',
         dateWIB: formattedDate,
         totalCandidates: candidates.length,
         unpostedCandidates: unposted.length,
@@ -1454,7 +1478,7 @@ function renderAdminDashboard(data: {
           <h2 id="sec-model">🧠 Model AI Aktif</h2>
           <p>Model ID: <code>${data.activeModel}</code></p>
           <p>Provider: <b>${data.activeModel.startsWith('@cf/') ? 'Cloudflare Workers AI' : 'Backup OpenAI API'}</b></p>
-          <p>Edisi Hari Ini: <b>${data.isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily Update (5 Berita)'}</b></p>
+          <p>Edisi Hari Ini: <b>${data.isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}</b></p>
         </section>
 
         <!-- Card 3: User Chat Limits -->

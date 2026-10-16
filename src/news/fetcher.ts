@@ -12,12 +12,14 @@ function parseRssXml(xml: string, sourceName: string): RawNewsItem[] {
     const titleMatch = /<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i.exec(itemContent);
     const linkMatch = /<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i.exec(itemContent);
     const pubDateMatch = /<pubDate>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/pubDate>/i.exec(itemContent);
+    const contentMatch = /<content:encoded>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/content:encoded>/i.exec(itemContent);
     const descMatch = /<description>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i.exec(itemContent);
 
     const title = titleMatch ? cleanText(titleMatch[1]) : '';
     const url = linkMatch ? cleanText(linkMatch[1]) : '';
     const pubDate = pubDateMatch ? pubDateMatch[1].trim() : new Date().toISOString();
-    const snippet = descMatch ? stripHtml(cleanText(descMatch[1])).slice(0, 300) : '';
+    const rawSnippet = contentMatch ? contentMatch[1] : (descMatch ? descMatch[1] : '');
+    const snippet = rawSnippet ? stripHtml(cleanText(rawSnippet)).slice(0, 1500) : '';
 
     if (title && url) {
       items.push({
@@ -74,6 +76,7 @@ async function fetchHackerNewsAI(): Promise<RawNewsItem[]> {
         title?: string;
         url?: string;
         points?: number;
+        story_text?: string;
         created_at?: string;
       }>;
     };
@@ -87,7 +90,9 @@ async function fetchHackerNewsAI(): Promise<RawNewsItem[]> {
         title: hit.title || '',
         url: hit.url || `https://news.ycombinator.com/item?id=${hit.objectID}`,
         source: 'Hacker News (Tech)',
-        snippet: `Upvotes: ${hit.points || 0}`,
+        snippet: hit.story_text
+          ? stripHtml(cleanText(hit.story_text)).slice(0, 1500)
+          : `Diskusi Komunitas Hacker News (Skor: ${hit.points || 0} upvotes).`,
         publishedAt: hit.created_at || new Date().toISOString(),
       }));
   } catch (err) {

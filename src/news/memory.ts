@@ -156,7 +156,7 @@ export async function getUsageStats(kv: KVNamespace, dateStr?: string): Promise<
 // 4. Few-Shot Style Memory System
 // ==========================================
 
-export const DEFAULT_STYLE_FEW_SHOT = `Google Cetak Sejarah! Caplok Wiz $32 Miliar Demi Rajai Keamanan Cloud AI!
+export const DEFAULT_WEEKLY_STYLE_FEW_SHOT = `Google Cetak Sejarah! Caplok Wiz $32 Miliar Demi Rajai Keamanan Cloud AI!
 
 Dua minggu terakhir ini dunia tech bener-bener gak kasih kita napas. Buat kalian yang gak mau pusing ketinggalan info, ini rangkuman 10 gebrakan paling gila yang bakal ngerubah masa depan ekosistem digital kita. Langsung sikat:
 
@@ -198,9 +198,42 @@ Nah, dari 10 berita ini, mana yang menurut kalian paling ngerubah hidup kedepann
 Link Channel: t.me/aicomindo
 #TechRecap #AIUpdate #Google #Meta #Apple #SpaceX #OpenAI #Innovation #FutureOfWork #DigitalSovereignty`;
 
-export async function getStyleMemory(kv: KVNamespace): Promise<string> {
-  const customStyle = await kv.get('config:style_few_shot');
-  return customStyle || DEFAULT_STYLE_FEW_SHOT;
+export const DEFAULT_STYLE_FEW_SHOT = DEFAULT_WEEKLY_STYLE_FEW_SHOT;
+
+export const DEFAULT_DAILY_STYLE_FEW_SHOT = `<b>Anthropic Rilis Claude 3.7 Sonnet: AI Pertama yang Bisa 'Mikir Cepat' Sekaligus 'Mikir Dalam'</b>
+<i>Edisi Harian @aicomindo | Senin, 24 Februari 2026</i>
+
+Dunia AI baru aja dibuat heboh lagi. Selama ini kita dihadapkan pada dua kubu model yang kontras: model cepat yang merespons instan tapi rentan halusinasi saat diberi tugas rumit, dan model 'reasoning' (seperti DeepSeek R1 atau OpenAI o1) yang analitis tapi butuh waktu berpikir cukup lama.
+
+Kini, Anthropic resmi meluncurkan Claude 3.7 Sonnet—model hybrid pertama yang menyatukan kedua kemampuan tersebut dalam satu arsitektur cerdas. Pengguna sekarang punya kendali penuh mengatur seberapa lama AI boleh berpikir sebelum menjawab.
+
+<b>Bagaimana Cara Kerjanya?</b>
+Bayangin punya asisten pintar di kantor. Kalau cuma ditanya "Apa ibu kota Australia?", dia langsung jawab spontan. Tapi saat disuruh "Audit 10.000 baris kode backend dan temukan celah keamanannya", asisten ini akan mengambil jeda, merancang alur logika, baru menyajikan solusi komprehensif.
+
+Mekanisme ini disebut 'Thinking Budget'. Developer bisa mengatur durasi berpikir mulai dari 0 token (mode kilat) hingga puluhan ribu token untuk penalaran mendalam. Seluruh proses berpikirnya ditampilkan transparan di layar sebelum jawaban akhir keluar.
+
+<b>Dampak Nyata & Mengapa Ini Game Changer?</b>
+1. Buat Developer: Skor SWE-bench Verified melonjak ke 70.3%. Claude bukan lagi sekadar autocompletion, tapi partner otonom untuk debugging multi-file.
+2. Buat Pengguna Umum: Cukup satu model yang sama, bisa dipakai drafting cepat maupun analisis laporan bisnis berbobot.
+3. Buat Industri AI: Persaingan bergeser dari sekadar memperbesar parameter ke arah fleksibilitas komputasi sesuai kebutuhan.
+
+<b>Catatan Kritis & Tantangan</b>
+Mode berpikir mendalam tentu memakan token dan latensi lebih besar. Pengguna perlu bijak menentukan kapan memakai mode kilat dan kapan butuh nalar dalam agar biaya API tetap hemat.
+
+Kalian sendiri lebih suka AI yang jawab kilat atau yang mikir dulu biar minim salah? Share opini kalian di komentar!
+
+(Sumber: <a href="https://anthropic.com">Anthropic Research Announcement</a>)
+
+Link Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>
+#AIUpdate #DeepDive #ClaudeSonnet #Anthropic #CodingAI #Teknologi #aicomindo`;
+
+export async function getStyleMemory(kv: KVNamespace, isWeeklyRecap: boolean = false): Promise<string> {
+  const customKey = isWeeklyRecap ? 'config:style_few_shot_recap' : 'config:style_few_shot_daily';
+  const custom = await kv.get(customKey);
+  if (custom) return custom;
+  const legacyCustom = await kv.get('config:style_few_shot');
+  if (legacyCustom) return legacyCustom;
+  return isWeeklyRecap ? DEFAULT_WEEKLY_STYLE_FEW_SHOT : DEFAULT_DAILY_STYLE_FEW_SHOT;
 }
 
 export async function setStyleMemory(kv: KVNamespace, styleText: string): Promise<void> {
@@ -247,12 +280,14 @@ export async function addAdmin(kv: KVNamespace, userId: string | number, env?: R
 export async function isUserAdmin(
   kv: KVNamespace,
   userId: string | number,
-  env?: Record<string, any>
+  env?: Record<string, any>,
+  username?: string
 ): Promise<boolean> {
   const strId = String(userId);
   if (isSuperAdmin(strId, env)) return true;
+  if (username && isSuperAdmin(username, env)) return true;
   const admins = await getAdminList(kv, env);
-  return admins.includes(strId);
+  return admins.includes(strId) || (username ? admins.includes(username.replace(/^@/, '')) : false);
 }
 
 // ==========================================

@@ -140,11 +140,12 @@ export async function handleTelegramUpdate(
     if (!isCommand && !isReplyToBot && !mentionsBot) {
       return; // Passive conversation between group members, ignore to prevent spam
     }
+  }
 
-    // Clean @bot_username from command or query
-    if (botUsername) {
-      rawText = rawText.replace(new RegExp(`@${config.bot.username}\\b`, 'gi'), '').trim();
-    }
+  // Normalize commands and strip bot mentions (e.g. "/post_now@tckn_bot" -> "/post_now") in both DM and group
+  rawText = rawText.replace(/^\/([a-zA-Z0-9_]+)@[a-zA-Z0-9_]+/i, '/$1').trim();
+  if (botUsername) {
+    rawText = rawText.replace(new RegExp(`@${config.bot.username}\\b`, 'gi'), '').trim();
   }
 
   try {
@@ -168,7 +169,10 @@ export async function handleTelegramUpdate(
       return;
     }
 
-    const userIsAdmin = await isUserAdmin(env.AI_NEWS_KV, userId, env);
+    const userIsAdmin =
+      (await isUserAdmin(env.AI_NEWS_KV, userId, env, userHandle)) ||
+      (userHandle ? isSuperAdmin(userHandle, env) : false) ||
+      isSuperAdmin(userId, env);
     const { dateStr, formattedDate, isFriday } = getWibInfo();
 
     // If message has neither text nor voice/audio (e.g. sticker, photo without caption, etc.)
@@ -435,11 +439,16 @@ export async function handleTelegramUpdate(
     );
 
     try {
+      const lower = text.toLowerCase();
+      const isForceRecap = lower.includes('recap');
+      const isForceDaily = lower.includes('daily');
+      const shouldRecap = isForceRecap ? true : isForceDaily ? false : isFriday;
+
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
-      const targetCount = isFriday ? 10 : 5;
+      const targetCount = shouldRecap ? 10 : 1;
       const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
-      const digest = await generateDailyNewsDigest(env, itemsToPost, isFriday);
+      const digest = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
       await sendTelegramMessage(token, chatId, voicePrefix + digest);
     } catch (err) {
@@ -800,46 +809,83 @@ export async function handleTelegramUpdate(
     return;
   }
 
-  if (text === '/post_now' || text === '/broadcast_now') {
-    await sendChatAction(token, chatId, 'typing');
-    await sendTelegramMessage(
-      token,
-      chatId,
-      `<i>Sedang menyusun berita panjang & memposting langsung ke channel ${env.CHANNEL_ID}...</i>`
-    );
-
-    const result = await executeDailyNewsPosting(env, true);
-    if (result.success) {
+  if (
+    text === '/post_now' ||
+    text.startsWith('/post_now ') ||
+    text === '/broadcast_now' ||
+    text.startsWith('/broadcast_now ')
+  ) {
+    if (!userIsAdmin) {
       await sendTelegramMessage(
         token,
         chatId,
-        `<b>Berhasil Terkirim ke Channel</b>\n\n${result.message}\nJumlah item: ${result.postedCount} berita.`
+        `<b>Akses Dibatasi</b>\n\nPerintah ini hanya dapat dijalankan oleh Admin bot.`
       );
-    } else {
-      await sendTelegramMessage(token, chatId, `<b>Gagal Posting:</b>\n${result.message}`);
+      return;
+    }
+
+    await sendChatAction(token, chatId, 'typing');
+    const lower = text.toLowerCase();
+    const isForceRecap = lower.includes('recap');
+    const isForceDaily = lower.includes('daily');
+    const forceRecapArg = isForceRecap ? true : isForceDaily ? false : undefined;
+    const willBeRecap = typeof forceRecapArg === 'boolean' ? forceRecapArg : isFriday;
+
+    await sendTelegramMessage(
+      token,
+      chatId,
+      `<i>Sedang menyusun ${willBeRecap ? 'Weekly Tech Recap (10 Gebrakan)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'} & memposting langsung ke channel ${env.CHANNEL_ID}...</i>`
+    );
+
+    try {
+      const result = await executeDailyNewsPosting(env, true, forceRecapArg);
+      if (result.success) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `<b>Berhasil Terkirim ke Channel</b>\n\n${result.message}\nJumlah item: ${result.postedCount} berita.`
+        );
+      } else {
+        await sendTelegramMessage(token, chatId, `<b>Gagal Posting:</b>\n${result.message}`);
+      }
+    } catch (err: any) {
+      console.error('Error executing /post_now:', err);
+      await sendTelegramMessage(
+        token,
+        chatId,
+        `<b>Terjadi Kesalahan Saat Posting:</b>\n<code>${escapeHtml(String(err?.message || err))}</code>`
+      );
     }
     return;
   }
 
-  if (text === '/preview') {
+  if (text.startsWith('/preview')) {
     await sendChatAction(token, chatId, 'typing');
+    const lower = text.toLowerCase();
+    const isForceRecap = lower.includes('recap');
+    const isForceDaily = lower.includes('daily');
+    const shouldRecap = isForceRecap ? true : isForceDaily ? false : isFriday;
     await sendTelegramMessage(
       token,
       chatId,
-      `<i>Sedang menyusun draf berita AI berbobot sesuai format hari ini...</i>`
+      `<i>Sedang menyusun draf ${shouldRecap ? 'Weekly Tech Recap (Jumat - 10 Gebrakan)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}...</i>`
     );
 
     try {
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
-      const targetCount = isFriday ? 10 : 5;
+      const targetCount = shouldRecap ? 10 : 1;
       const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
-      const digest = await generateDailyNewsDigest(env, itemsToPost, isFriday);
+      const digest = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
       await sendTelegramMessage(token, chatId, digest);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error generating preview:', err);
-      await sendTelegramMessage(token, chatId, `Gagal menghasilkan preview: ${String(err)}`);
+      await sendTelegramMessage(
+        token,
+        chatId,
+        `<b>Gagal Menghasilkan Preview:</b>\n<code>${escapeHtml(String(err?.message || err))}</code>`
+      );
     }
     return;
   }
@@ -947,7 +993,7 @@ export async function handleTelegramUpdate(
         `• Status Scheduler: ${postStatus}\n` +
         `• Model Aktif: <code>${activeModel}</code>\n` +
         `• Waktu Saat Ini: ${formattedDate}\n` +
-        `• Format Edisi: ${isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily AI Update (5 Berita)'}\n` +
+        `• Format Edisi: ${isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}\n` +
         `• Batas Chat User: ${limitDesc}\n` +
         `• Channel Target: ${env.CHANNEL_ID}\n` +
         `• Jadwal: 1x Sehari (18:00 WIB)\n` +
