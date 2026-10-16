@@ -47,8 +47,8 @@ export async function generateDailyNewsDigest(
     return `<b>UPDATE AI | @aicomindo</b>\n<i>${formattedDate}</i>\n\nBelum ada terobosan atau breaking news baru hari ini. Semua perkembangan terbaru sudah terkurasi di edisi sebelumnya. Tetap pantau @aicomindo untuk update selanjutnya!\n\nLink Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>\n#AIUpdate #aicomindo`;
   }
 
-  // Daily post: exactly 1 focus story. Weekly recap (Friday): 5 to 10 curated stories.
-  const targetCount = isWeeklyRecap ? Math.min(10, Math.max(5, newsItems.length)) : 1;
+  // Daily post: exactly 1 focus story. Weekly recap (Friday): exactly 5 curated stories.
+  const targetCount = isWeeklyRecap ? Math.min(5, newsItems.length) : 1;
   const selected = newsItems.slice(0, targetCount);
 
   const [styleTemplate, activeModel] = await Promise.all([
@@ -71,6 +71,7 @@ Tulis artikel DAILY AI DEEP DIVE (EDISI HARIAN) yang mendalam, komprehensif, dan
 TARGET PANJANG TULISAN:
 * Sekitar 2000 karakter (antara 1800 sampai 2400 karakter).
 * JANGAN menulis postingan pendek atau dangkal! Postingan ini BUKAN sekadar hook singkat lalu "mengapa ini menarik" lalu selesai. Ini adalah tulisan mendalam (deep dive) yang utuh, berbobot, dan mengalir layaknya artikel feature/newsletter teknologi modern yang nyaman dan seru dibaca di Telegram.
+* WAJIB MUAT DALAM 1 PESAN TELEGRAM (maksimal 3500 karakter).
 
 GAYA & TONE PENULISAN:
 * Bahasa Indonesia yang modern, santai, cerdas, mengalir, dan ramah (boleh gunakan kata: baru aja, ternyata, makin, cukup menarik, intinya, artinya, bayangin gini, buat pengguna, buat developer, nggak, bisa dibilang, dsb; tetap berbobot dan tidak berlebihan slang/alay).
@@ -121,7 +122,7 @@ ${styleTemplate}
 Tugasmu: Tuliskan postingan Edisi Harian Deep Dive (target sekitar 2000 karakter, jangan terlalu pendek) sekarang sesuai seluruh panduan di atas:`;
   } else {
     // ==========================================
-    // WEEKLY TECH RECAP (EDISI JUMAT - 5-10 STORIES)
+    // WEEKLY TECH RECAP (EDISI JUMAT - 5 STORIES, STRICTLY 1 POST)
     // ==========================================
     const newsSummaryList = selected
       .map(
@@ -135,22 +136,26 @@ Rangkuman Singkat: ${item.snippet || 'None'}`
       .join('\n\n');
 
     systemPrompt = `Kamu adalah Senior Tech Journalist & AI Explainer untuk channel Telegram "@aicomindo" (AI Community News Indonesia).
-Tulis postingan WEEKLY TECH & AI RECAP (EDISI JUMAT - 10 GEBRAKAN TERBESAR) berdasarkan ${selected.length} bahan berita yang diberikan.
+Tulis postingan WEEKLY TECH & AI RECAP (EDISI JUMAT - 5 GEBRAKAN TERBESAR) berdasarkan ${selected.length} bahan berita yang diberikan.
 
-TUJUAN UTAMA WEEKLY RECAP:
-* Menyajikan rangkuman kurasi 5-10 gebrakan teknologi terbesar minggu ini secara terstruktur dan bernomor rapi.
-* Mudah dipahami orang awam, istilah teknis diberi analogi ringkas.
-* Setiap item berita memiliki judul catchy bernomor, penjelasan fakta utama, penjelasan dampak nyatanya dalam bahasa manusia, dan tautan sumber resmi.
-* Sertakan bagian sintesis/pandangan akhir mingguan mengenai arah perkembangan industri.
-* Tutup dengan ajakan diskusi komunitas, link channel @aicomindo, dan 4-8 hashtag relevan.
-* Gunakan tag HTML Telegram resmi (<b>, <i>, <code>, <a href="...">).
+PENTING - BATASAN KETAT 1 POSTINGAN TELEGRAM:
+* Postingan HARUS dimuat dalam TEPAT 1 BUBBLE PESAN TELEGRAM (maksimal 3500 karakter total). DILARANG KERAS menulis terlalu panjang yang menyebabkan pesan terpecah menjadi beberapa postingan!
+* Format 5 gebrakan ini secara padat, bernomor rapi, menarik, dan berbobot.
+* Setiap item berita terdiri dari:
+  - Judul catchy bernomor (<b>1. [Judul]</b>)
+  - 2-3 kalimat penjelasan fakta & konteks utama
+  - Dampak praktisnya dalam bahasa manusia (<b>Dampaknya:</b> ...)
+  - Tautan sumber resmi (<a href="...">Sumber</a>)
+* Sertakan bagian sintesis singkat (<b>Sintesis Mingguan:</b> ...) mengenai arah perkembangan industri (1-2 paragraf).
+* Tutup dengan ajakan diskusi komunitas, link channel @aicomindo, dan 4-6 hashtag relevan.
+* Gunakan tag HTML Telegram resmi yang valid (<b>, <i>, <code>, <a href="...">).
 `;
 
-    userPrompt = `Berikut adalah ${selected.length} bahan berita AI untuk Edisi Recap Jumat:\n\n${newsSummaryList}\n\nCONTOH GAYA PENULISAN:\n---\n${styleTemplate}\n---\n\nTuliskan postingan Weekly Tech Recap edisi Jumat yang rapi, padat, dan menarik sekarang:`;
+    userPrompt = `Berikut adalah ${selected.length} bahan berita AI untuk Edisi Recap Jumat:\n\n${newsSummaryList}\n\nCONTOH GAYA PENULISAN:\n---\n${styleTemplate}\n---\n\nTuliskan postingan Weekly Tech Recap edisi Jumat (5 gebrakan, tepat 1 pesan Telegram di bawah 3500 karakter) sekarang:`;
   }
 
   try {
-    const maxTokens = isWeeklyRecap ? 2500 : 1500;
+    const maxTokens = isWeeklyRecap ? 2000 : 1500;
     const result = await runUnifiedAiCompletion(
       env,
       activeModel,

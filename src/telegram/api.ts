@@ -7,22 +7,62 @@ export interface TelegramResponse<T> {
   error_code?: number;
 }
 
+export interface SendTelegramMessageOptions {
+  parseMode?: 'HTML' | 'Markdown' | 'MarkdownV2';
+  disableWebPagePreview?: boolean;
+  replyToMessageId?: number;
+  singlePostOnly?: boolean;
+}
+
+export function truncateToSinglePost(text: string, maxChars: number = 3900): string {
+  if (text.length <= maxChars) return text;
+
+  // Find footer if exists (e.g. hashtag / link channel)
+  const footerMatch = /(?:Link Channel|Bergabung dengan komunitas|#\w+)[\s\S]*$/i.exec(text);
+  const footer = footerMatch ? `\n\n${footerMatch[0].trim()}` : '';
+  const allowedBodyLength = Math.max(500, maxChars - footer.length - 20);
+
+  let body = text.slice(0, allowedBodyLength);
+  const lastParaIndex = body.lastIndexOf('\n\n');
+  if (lastParaIndex > allowedBodyLength * 0.6) {
+    body = body.slice(0, lastParaIndex);
+  }
+
+  // Auto-close any unclosed HTML tags (<b>, <i>, <code>, <a>)
+  const openTags = ['b', 'i', 'code', 'a'];
+  let closedBody = body;
+  for (const tag of openTags) {
+    const openCount = (closedBody.match(new RegExp(`<${tag}\\b[^>]*>`, 'gi')) || []).length;
+    const closeCount = (closedBody.match(new RegExp(`</${tag}>`, 'gi')) || []).length;
+    if (openCount > closeCount) {
+      closedBody += `</${tag}>`.repeat(openCount - closeCount);
+    }
+  }
+
+  return `${closedBody}${footer}`;
+}
+
 export async function sendTelegramMessage(
   token: string,
   chatId: string | number,
   text: string,
-  options?: {
-    parseMode?: 'HTML' | 'Markdown' | 'MarkdownV2';
-    disableWebPagePreview?: boolean;
-    replyToMessageId?: number;
-  }
+  options?: SendTelegramMessageOptions
 ): Promise<{ ok: boolean; messageId?: number; description?: string }> {
+  const isChannel = String(chatId).startsWith('@') || String(chatId).startsWith('-100');
+
+  // CHANNEL POSTS OR SINGLE-POST-ONLY MUST NEVER BE SPLIT INTO MULTIPLE MESSAGES!
+  // It is strictly forbidden to send multiple bubbles to a channel for a single digest.
+  if (isChannel || options?.singlePostOnly) {
+    const safeText = truncateToSinglePost(text, 3950);
+    return sendSingleMessage(token, chatId, safeText, options);
+  }
+
   // If text is within Telegram's safe limit, send directly
   if (text.length <= 4000) {
     return sendSingleMessage(token, chatId, text, options);
   }
 
-  // Split into chunks if text exceeds limit (e.g. detailed 10-item Weekly Recap)
+  // Split into chunks only for non-channel conversational chat
   const chunks = splitMessageIntoChunks(text, 3900);
   let lastResult: { ok: boolean; messageId?: number; description?: string } = {
     ok: true,

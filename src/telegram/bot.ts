@@ -446,7 +446,7 @@ export async function handleTelegramUpdate(
 
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
-      const targetCount = shouldRecap ? 10 : 1;
+      const targetCount = shouldRecap ? 5 : 1;
       const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
       const digest = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
@@ -824,6 +824,17 @@ export async function handleTelegramUpdate(
       return;
     }
 
+    // Anti-double-tap cooldown (30 seconds)
+    const lastStats = await getLastDigestStats(env.AI_NEWS_KV);
+    if (lastStats && (Date.now() - new Date(lastStats.timestamp).getTime()) < 30000) {
+      await sendTelegramMessage(
+        token,
+        chatId,
+        `<b>Posting Baru Saja Dikirim</b>\n\nPostingan baru saja diterbitkan beberapa detik yang lalu. Harap beri jeda sejenak untuk mencegah spam duplikat ke channel.`
+      );
+      return;
+    }
+
     await sendChatAction(token, chatId, 'typing');
     const lower = text.toLowerCase();
     const isForceRecap = lower.includes('recap');
@@ -834,7 +845,7 @@ export async function handleTelegramUpdate(
     await sendTelegramMessage(
       token,
       chatId,
-      `<i>Sedang menyusun ${willBeRecap ? 'Weekly Tech Recap (10 Gebrakan)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'} & memposting langsung ke channel ${env.CHANNEL_ID}...</i>`
+      `<i>Sedang menyusun ${willBeRecap ? 'Weekly Tech Recap (Jumat - 5 Gebrakan Terbesar)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'} & memposting langsung ke channel ${env.CHANNEL_ID}...</i>`
     );
 
     try {
@@ -868,13 +879,13 @@ export async function handleTelegramUpdate(
     await sendTelegramMessage(
       token,
       chatId,
-      `<i>Sedang menyusun draf ${shouldRecap ? 'Weekly Tech Recap (Jumat - 10 Gebrakan)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}...</i>`
+      `<i>Sedang menyusun draf ${shouldRecap ? 'Weekly Tech Recap (Jumat - 5 Gebrakan Terbesar)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}...</i>`
     );
 
     try {
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
-      const targetCount = shouldRecap ? 10 : 1;
+      const targetCount = shouldRecap ? 5 : 1;
       const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
       const digest = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 

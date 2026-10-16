@@ -74,6 +74,20 @@ export async function executeDailyNewsPosting(
   postedCount: number;
   message: string;
 }> {
+  const inProgressKey = 'lock:posting_in_progress';
+  const inProgress = await env.AI_NEWS_KV.get(inProgressKey);
+  if (inProgress) {
+    console.log('[Scheduler] Another posting execution is currently in progress. Skipping to prevent duplicate posts.');
+    return {
+      success: false,
+      postedCount: 0,
+      message: 'Posting dibatalkan: Sedang ada proses posting lain yang sedang berjalan.',
+    };
+  }
+
+  // Acquire in-flight lock for 3 minutes
+  await env.AI_NEWS_KV.put(inProgressKey, 'locked', { expirationTtl: 180 });
+
   try {
     const { dateStr, isFriday, formattedDate } = getWibInfo();
     const shouldRecap = typeof forceRecap === 'boolean' ? forceRecap : isFriday;
@@ -110,10 +124,11 @@ export async function executeDailyNewsPosting(
     const mergedNews = [...injected, ...candidates];
     const unposted = await filterUnpostedNews(env.AI_NEWS_KV, mergedNews);
 
-    const targetCount = shouldRecap ? 10 : 1;
+    // Strictly 1 post: Daily Deep Dive = 1 focus story; Weekly Recap (Friday) = exactly 5 stories
+    const targetCount = shouldRecap ? 5 : 1;
     let itemsToPost = unposted.slice(0, targetCount);
 
-    if (itemsToPost.length < (shouldRecap ? 5 : 1) && mergedNews.length > 0) {
+    if (itemsToPost.length < (shouldRecap ? 3 : 1) && mergedNews.length > 0) {
       itemsToPost = mergedNews.slice(0, targetCount);
     }
 
@@ -125,16 +140,18 @@ export async function executeDailyNewsPosting(
       };
     }
 
-    // Generate in-depth narrative digest
+    // Generate in-depth narrative digest (strictly fits in 1 single Telegram message)
     console.log(`[Scheduler] Generating digest for ${itemsToPost.length} items (shouldRecap=${shouldRecap})...`);
     const digestHtml = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
-    // Publish to Telegram Channel
-    console.log(`[Scheduler] Publishing to channel ${env.CHANNEL_ID}...`);
-    const sendRes = await sendTelegramMessage(env.TELEGRAM_TOKEN, env.CHANNEL_ID, digestHtml);
+    // Publish to Telegram Channel as strictly 1 single post
+    console.log(`[Scheduler] Publishing strictly 1 single post to channel ${env.CHANNEL_ID}...`);
+    const sendRes = await sendTelegramMessage(env.TELEGRAM_TOKEN, env.CHANNEL_ID, digestHtml, {
+      singlePostOnly: true,
+    });
 
     if (sendRes.ok) {
-      console.log(`[Scheduler] Successfully posted to ${env.CHANNEL_ID}`);
+      console.log(`[Scheduler] Successfully posted 1 single message to ${env.CHANNEL_ID}`);
       await markPostedToday(env.AI_NEWS_KV, dateStr);
 
       if (itemsToPost.length > 0) {
@@ -153,7 +170,7 @@ export async function executeDailyNewsPosting(
 
       // Syndicate to active connectors (Blogger, Webhook, etc.)
       const headline = shouldRecap
-        ? `Weekly Tech Recap: 10 Gebrakan AI & Teknologi Terbesar (${formattedDate})`
+        ? `Weekly Tech Recap: 5 Gebrakan AI & Teknologi Terbesar (${formattedDate})`
         : `Daily AI Deep Dive: ${itemsToPost[0]?.title || 'Sorotan Teknologi Terkini'} (${formattedDate})`;
       const syndicateLogs = await syndicateDigestToConnectors(env.AI_NEWS_KV, headline, digestHtml);
       if (syndicateLogs.length > 0) {
@@ -163,7 +180,7 @@ export async function executeDailyNewsPosting(
       return {
         success: true,
         postedCount: itemsToPost.length,
-        message: `Digest berhasil diposting ke ${env.CHANNEL_ID} (${shouldRecap ? 'Edisi Recap Jumat' : 'Edisi Harian Deep Dive (1 Berita Utama)'}).${
+        message: `Digest berhasil diposting ke ${env.CHANNEL_ID} dalam 1 pesan (${shouldRecap ? 'Edisi Recap Jumat - 5 Gebrakan' : 'Edisi Harian Deep Dive - 1 Berita Utama'}).${
           syndicateLogs.length > 0 ? ` Terdistribusi ke ${syndicateLogs.length} konektor.` : ''
         }`,
       };
@@ -182,6 +199,8 @@ export async function executeDailyNewsPosting(
       postedCount: 0,
       message: `Terjadi error internal saat menyusun/mengirim berita: ${err?.message || String(err)}`,
     };
+  } finally {
+    await env.AI_NEWS_KV.delete(inProgressKey);
   }
 }
 
@@ -204,8 +223,9 @@ export default {
     ctx: ExecutionContext
   ): Promise<void> {
     console.log(`[Cron Trigger] Fired: cron="${event.cron}" at UTC ${new Date().toISOString()}`);
-    const nowUtc = new Date();
-    if (event.cron === '0 11 * * *' || (nowUtc.getUTCHours() === 11 && nowUtc.getUTCMinutes() === 0)) {
+    // Strictly ONLY trigger daily news posting on the dedicated "0 11 * * *" cron!
+    // Never trigger from "* * * * *" or based on wall-clock minutes to eliminate duplicate posting!
+    if (event.cron === '0 11 * * *') {
       ctx.waitUntil(executeDailyNewsPosting(env, false));
     }
     ctx.waitUntil(processDueJobs(env));
@@ -232,6 +252,18 @@ export default {
       }
       try {
         const update = (await request.json()) as TelegramUpdate;
+
+        // Deduplicate updates by update_id to prevent duplicate executions from Telegram webhook retries
+        if (update.update_id) {
+          const updateKey = `webhook:update:${update.update_id}`;
+          const isSeen = await env.AI_NEWS_KV.get(updateKey);
+          if (isSeen) {
+            console.log(`[Webhook] Duplicate update_id ${update.update_id} received. Ignoring.`);
+            return Response.json({ ok: true });
+          }
+          await env.AI_NEWS_KV.put(updateKey, '1', { expirationTtl: 600 });
+        }
+
         ctx.waitUntil(handleTelegramUpdate(update, env));
         return Response.json({ ok: true });
       } catch (err) {
@@ -351,12 +383,12 @@ export default {
       const shouldRecap = isFriday || forceRecap;
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
-      const targetCount = shouldRecap ? 10 : 1;
+      const targetCount = shouldRecap ? 5 : 1;
       const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
       const digestHtml = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
       return Response.json({
-        mode: shouldRecap ? 'WEEKLY RECAP (Jumat - 10 Gebrakan)' : 'DAILY AI DEEP DIVE (1 Berita Utama ~2000 Karakter)',
+        mode: shouldRecap ? 'WEEKLY RECAP (Jumat - 5 Gebrakan Terbesar)' : 'DAILY AI DEEP DIVE (1 Berita Utama ~2000 Karakter)',
         dateWIB: formattedDate,
         totalCandidates: candidates.length,
         unpostedCandidates: unposted.length,
