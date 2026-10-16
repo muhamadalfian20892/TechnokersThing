@@ -79,7 +79,7 @@ export const DEFAULT_MODEL = 'ag/gemini-3.8-flash-high';
 
 export async function getActiveModel(kv: KVNamespace): Promise<string> {
   const model = await kv.get('config:active_model');
-  return model || DEFAULT_MODEL;
+  return model ? model.trim() : DEFAULT_MODEL;
 }
 
 export async function setActiveModel(kv: KVNamespace, modelId: string): Promise<void> {
