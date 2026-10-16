@@ -1004,7 +1004,7 @@ export async function handleTelegramUpdate(
         `• Status Scheduler: ${postStatus}\n` +
         `• Model Aktif: <code>${activeModel}</code>\n` +
         `• Waktu Saat Ini: ${formattedDate}\n` +
-        `• Format Edisi: ${isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}\n` +
+        `• Format Edisi: ${isFriday ? 'Weekly Tech Recap (5 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}\n` +
         `• Batas Chat User: ${limitDesc}\n` +
         `• Channel Target: ${env.CHANNEL_ID}\n` +
         `• Jadwal: 1x Sehari (18:00 WIB)\n` +

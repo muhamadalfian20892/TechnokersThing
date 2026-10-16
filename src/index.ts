@@ -314,7 +314,7 @@ export default {
             hasPostedToday: postedToday,
             todayDateWIB: `${formattedDate} (${dateStr})`,
             isFridayWeeklyRecap: isFriday,
-            todayEditionFormat: isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)',
+            todayEditionFormat: isFriday ? 'Weekly Tech Recap (5 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)',
           },
           usageMetrics: usage,
           kvMemory: {
@@ -1512,7 +1512,7 @@ function renderAdminDashboard(data: {
           <h2 id="sec-model">🧠 Model AI Aktif</h2>
           <p>Model ID: <code>${data.activeModel}</code></p>
           <p>Provider: <b>${data.activeModel.startsWith('@cf/') ? 'Cloudflare Workers AI' : 'Backup OpenAI API'}</b></p>
-          <p>Edisi Hari Ini: <b>${data.isFriday ? 'Weekly Tech Recap (10 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}</b></p>
+          <p>Edisi Hari Ini: <b>${data.isFriday ? 'Weekly Tech Recap (5 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}</b></p>
         </section>
 
         <!-- Card 3: User Chat Limits -->
