@@ -75,7 +75,7 @@ export async function clearPostedTodayLock(kv: KVNamespace, wibDateStr: string):
 // 2. Active Model Selection
 // ==========================================
 
-export const DEFAULT_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+export const DEFAULT_MODEL = 'ag/gemini-3.8-flash-high';
 
 export async function getActiveModel(kv: KVNamespace): Promise<string> {
   const model = await kv.get('config:active_model');

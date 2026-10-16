@@ -335,7 +335,9 @@ export default {
       if (!isAuth) return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
       const force = url.searchParams.get('force') === 'true';
-      const result = await executeDailyNewsPosting(env, force);
+      const recapParam = url.searchParams.get('recap');
+      const forceRecap = recapParam === 'true' ? true : recapParam === 'false' ? false : undefined;
+      const result = await executeDailyNewsPosting(env, force, forceRecap);
       return Response.json(result);
     }
 

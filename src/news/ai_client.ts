@@ -207,11 +207,15 @@ export async function runUnifiedAiCompletion(
   // 2. Target model is Cloudflare Workers AI
   console.log(`[AI Engine] Executing via Cloudflare Workers AI (Model: ${targetModel})...`);
   try {
-    const response = (await env.AI.run(targetModel as any, {
+    const aiPromise = env.AI.run(targetModel as any, {
       messages,
       max_tokens: maxTokens,
       temperature: 0.7,
-    })) as { response?: string };
+    });
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Cloudflare Workers AI timed out after 15s')), 15000)
+    );
+    const response = (await Promise.race([aiPromise, timeoutPromise])) as { response?: string };
 
     if (response && response.response && response.response.trim().length > 0) {
       const rawText = response.response.trim();

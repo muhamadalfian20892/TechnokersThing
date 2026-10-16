@@ -150,6 +150,7 @@ TUJUAN UTAMA WEEKLY RECAP:
   }
 
   try {
+    const maxTokens = isWeeklyRecap ? 2500 : 1500;
     const result = await runUnifiedAiCompletion(
       env,
       activeModel,
@@ -157,7 +158,7 @@ TUJUAN UTAMA WEEKLY RECAP:
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      3500
+      maxTokens
     );
 
     return result.text.trim();
