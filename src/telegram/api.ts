@@ -117,7 +117,7 @@ async function sendSingleMessage(
     if (!data.ok) {
       console.error('Failed to send Telegram message:', data.description);
       // Fallback: If parse_mode fails due to unclosed tags, retry once with plain text
-      if (options?.parseMode && data.description?.includes('can\'t parse entities')) {
+      if (data.description?.includes('can\'t parse entities')) {
         console.warn('Retrying message without HTML parsing...');
         const plainRes = await fetch(url, {
           method: 'POST',

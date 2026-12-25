@@ -3,6 +3,14 @@ import { CloudflareModelItem } from './types';
 // Curated base models
 export const DEFAULT_MODELS: CloudflareModelItem[] = [
   {
+    id: '@cf/aisingapore/gemma-sea-lion-v4-27b-it',
+    name: 'Gemma SEA-LION v4 27B',
+    author: 'AI Singapore',
+    task: 'Text Generation',
+    provider: 'cloudflare',
+    description: 'Kuat untuk bahasa Indonesia; dipakai otomatis bila model pilihan gagal.',
+  },
+  {
     id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     name: 'Llama 3.3 70B Instruct',
     author: 'Meta',

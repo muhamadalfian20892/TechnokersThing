@@ -112,7 +112,11 @@ STRUKTUR WAJIB DAILY DEEP DIVE (~2000 KARAKTER):
 Judul: ${item.title}
 Sumber: ${item.source}
 Link: ${item.url}
-Rangkuman / Detail Sumber: ${item.snippet || 'Informasi terobosan kecerdasan buatan terkini.'}
+
+ISI ARTIKEL SUMBER (satu-satunya sumber fakta, jangan mengarang di luar ini):
+---
+${item.snippet || ''}
+---
 
 CONTOH STANDAR GAYA PENULISAN & KEDALAMAN YANG DIHARAPKAN (~2000 KARAKTER):
 ---
@@ -131,7 +135,7 @@ Tugasmu: Tuliskan postingan Edisi Harian Deep Dive (target sekitar 2000 karakter
 Judul: ${item.title}
 Sumber: ${item.source}
 Link: ${item.url}
-Rangkuman Singkat: ${item.snippet || 'None'}`
+Isi Sumber: ${(item.snippet || '').slice(0, 1500)}`
       )
       .join('\n\n');
 
@@ -154,73 +158,50 @@ PENTING - BATASAN KETAT 1 POSTINGAN TELEGRAM:
     userPrompt = `Berikut adalah ${selected.length} bahan berita AI untuk Edisi Recap Jumat:\n\n${newsSummaryList}\n\nCONTOH GAYA PENULISAN:\n---\n${styleTemplate}\n---\n\nTuliskan postingan Weekly Tech Recap edisi Jumat (5 gebrakan, tepat 1 pesan Telegram di bawah 3500 karakter) sekarang:`;
   }
 
-  try {
-    const maxTokens = isWeeklyRecap ? 2000 : 1500;
-    const result = await runUnifiedAiCompletion(
-      env,
-      activeModel,
-      [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      maxTokens
-    );
+  // Tulisan yang terlalu pendek dianggap gagal, supaya model berikutnya dicoba.
+  const minLength = isWeeklyRecap ? 1200 : 1100;
+  const result = await runUnifiedAiCompletion(
+    env,
+    activeModel,
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    isWeeklyRecap ? 3000 : 2500,
+    undefined,
+    (text) => text.length >= minLength
+  );
 
-    return result.text.trim();
-  } catch (err) {
-    console.error('[AI Generator] Error generating digest:', err);
+  // Tidak ada templat cadangan: kalau semua model gagal, galat diteruskan dan tidak ada yang diposting.
+  let digest = toTelegramHtml(result.text)
+    // Tanggal di baris edisi ditulis oleh kode, karena model kadang salah menyebut harinya.
+    .replace(/(Edisi Harian @aicomindo \| )[^<\n]+/, `$1${formattedDate}`);
+  const missing = selected.filter((item) => !digest.includes(item.url) && !digest.includes(item.url.replace(/&/g, '&amp;')));
+  if (missing.length > 0) {
+    const links = missing.map((item) => `<a href="${item.url}">${escapeHtml(item.source)}</a>`).join(', ');
+    digest += `\n\nSumber: ${links}`;
   }
-
-  // ==========================================
-  // FALLBACK (If AI generation fails)
-  // ==========================================
-  if (!isWeeklyRecap && selected.length > 0) {
-    const item = selected[0];
-    return [
-      `<b>${escapeHtml(item.title)}</b>`,
-      `<i>Edisi Harian @aicomindo | ${formattedDate}</i>`,
-      ``,
-      `Dunia kecerdasan buatan kembali menghadirkan perkembangan baru yang menarik untuk disimak. Terobosan ini memperlihatkan akselerasi industri teknologi dalam menghadirkan sistem komputasi yang semakin terintegrasi dan efisien ke dalam ekosistem digital kita.`,
-      ``,
-      `${escapeHtml(item.snippet || 'Perkembangan terbaru di industri kecerdasan buatan global.')}`,
-      ``,
-      `<b>Bagaimana Cara Kerjanya?</b>`,
-      `Perkembangan ini memperlihatkan pergeseran signifikan dari sekadar model tanya-jawab teks biasa menuju arsitektur yang mampu mengeksekusi alur kerja kompleks secara mandiri. Fokus utamanya mencakup optimasi inferensi, pemangkasan jeda respons (latensi), serta efisiensi pemrosesan data multimodal yang jauh lebih hemat daya komputasi.`,
-      ``,
-      `<b>Dampak Nyata & Mengapa Ini Menarik?</b>`,
-      `Bagi pengguna sehari-hari, inovasi ini mempermudah penyelesaian berbagai tugas kreatif dan operasional dengan presisi yang lebih tinggi. Bagi developer dan engineer, terobosan ini membuka integrasi API yang lebih fleksibel tanpa harus membebani infrastruktur server secara berlebihan. Di tingkat global, persaingan antar raksasa teknologi kian terdorong untuk membuktikan siapa yang mampu menghadirkan ekosistem AI paling andal.`,
-      ``,
-      `<b>Catatan Kritis & Tantangan:</b>`,
-      `Meskipun menjanjikan efisiensi tinggi, adopsi di skala industri tetap harus mempertimbangkan faktor keamanan privasi data, konsistensi keluaran model di beban kerja nyata, serta biaya implementasi jangka panjang.`,
-      ``,
-      `Bagikan pandangan dan analisis Anda mengenai terobosan ini di kolom komentar komunitas @aicomindo!`,
-      ``,
-      `(Sumber: <a href="${item.url}">Baca artikel lengkap di ${escapeHtml(item.source)}</a>)`,
-      ``,
-      `Link Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>`,
-      `#AIUpdate #DeepDive #Teknologi #Innovation #aicomindo`,
-    ].join('\n');
+  if (!digest.includes('t.me/aicomindo')) {
+    digest += `\n\nLink Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>`;
   }
+  return digest;
+}
 
-  const headline = `<b>RECAP MINGGUAN AI: Gebrakan Teknologi Paling Berpengaruh Minggu Ini</b>`;
-  const intro = `Seminggu terakhir ini dunia teknologi dipenuhi dinamika penting. Untuk Anda yang tidak ingin tertinggal informasi, berikut adalah rangkuman terobosan yang mengubah ekosistem digital kita:`;
-
-  return [
-    headline,
-    ``,
-    intro,
-    ``,
-    ...selected.map(
-      (item, idx) =>
-        `<b>${idx + 1}. ${escapeHtml(item.title)}</b>\n${escapeHtml(item.snippet || 'Perkembangan terbaru di industri AI.')} Langkah strategis ini memperlihatkan akselerasi teknologi untuk mengamankan keunggulan di pasar AI global. (Sumber: <a href="${item.url}">Baca artikel lengkap di ${escapeHtml(item.source)}</a>)\n`
-    ),
-    `<b>Analisis Mingguan:</b>\nIndustri saat ini beralih dari model AI yang hanya menjawab menjadi sistem otonom yang mampu mengeksekusi alur kerja rumit secara terpadu.`,
-    ``,
-    `Bagikan pandangan Anda mengenai perkembangan berita di atas di komunitas @aicomindo!`,
-    ``,
-    `Link Channel: <a href="https://t.me/aicomindo">t.me/aicomindo</a>`,
-    `#TechRecap #AIUpdate #Google #Meta #OpenAI #aicomindo`,
-  ].join('\n');
+/** Merapikan keluaran model menjadi HTML yang diterima Telegram (hanya b, i, code, a). */
+function toTelegramHtml(text: string): string {
+  return text
+    .replace(/^```[a-z]*\n?/i, '')
+    .replace(/\n?```\s*$/, '')
+    .replace(/^#{1,6}\s+(.+)$/gm, '<b>$1</b>')
+    // Tanda bintang di awal baris dibacakan "bintang" oleh pembaca layar.
+    .replace(/^[ \t]*\*[ \t]+/gm, '- ')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[\s(])\*(?!\s)([^*\n]+?)\*(?=[\s).,!?:;]|$)/gm, '$1<i>$2</i>')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/<\/?(?!(?:b|i|code|a)\b)[a-z][^>]*>/gi, '')
+    .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;')
+    .replace(/<(?!\/?(?:b|i|code|a)\b)/gi, '&lt;')
+    .trim();
 }
 
 function escapeHtml(text: string): string {

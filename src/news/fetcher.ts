@@ -42,7 +42,10 @@ function cleanText(text: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
     .trim();
 }
 
@@ -160,4 +163,57 @@ export async function fetchLatestAINews(): Promise<RawNewsItem[]> {
   }
 
   return uniqueItems;
+}
+
+/** Isi paragraf halaman sumber, supaya AI menulis dari artikelnya dan bukan dari judul saja. */
+async function fetchArticleText(url: string): Promise<string> {
+  try {
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TechnokersAIWorker/1.0)', Accept: 'text/html' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok || !(response.headers.get('content-type') || '').includes('text/html')) return '';
+    const html = await response.text();
+    const start = html.indexOf('<article');
+    const region = html
+      .slice(Math.max(0, start), Math.max(0, start) + 250_000)
+      .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '');
+    const paragraphs: string[] = [];
+    const paragraphRegex = /<p(?:\s[^>]*)?>([\s\S]*?)<\/p>/gi;
+    let match: RegExpExecArray | null;
+    let length = 0;
+    while (length < 6000 && (match = paragraphRegex.exec(region)) !== null) {
+      const text = cleanText(stripHtml(match[1]));
+      if (text.length > 60) {
+        paragraphs.push(text);
+        length += text.length;
+      }
+    }
+    return paragraphs.join('\n').slice(0, 6000);
+  } catch (err) {
+    console.warn(`[Fetcher] Failed to read article ${url}:`, err);
+    return '';
+  }
+}
+
+/**
+ * Memilih berita yang isinya benar-benar bisa dibaca. Berita yang cuma punya judul dilewati.
+ * Berita yang ditambahkan admin lewat /addnews selalu ikut.
+ */
+export async function selectStories(candidates: RawNewsItem[], count: number): Promise<RawNewsItem[]> {
+  const selected: RawNewsItem[] = [];
+  let attempts = 0;
+
+  for (const item of candidates) {
+    if (selected.length >= count || attempts >= 14) break;
+    const manual = item.id.startsWith('manual_');
+    // Tautan Google News hanya halaman pengalihan, isinya tidak bisa dibaca.
+    if (!manual && item.url.includes('news.google.com')) continue;
+    attempts++;
+    const article = await fetchArticleText(item.url);
+    const best = article.length > (item.snippet?.length ?? 0) ? article : (item.snippet ?? '');
+    if (manual || best.length >= 500) selected.push({ ...item, snippet: best });
+  }
+
+  return selected;
 }

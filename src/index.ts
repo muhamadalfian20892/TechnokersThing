@@ -5,7 +5,7 @@ import {
   getTelegramWebhookInfo,
   getTelegramMe,
 } from './telegram/api';
-import { fetchLatestAINews } from './news/fetcher';
+import { fetchLatestAINews, selectStories } from './news/fetcher';
 import {
   filterUnpostedNews,
   recordPostedNews,
@@ -63,6 +63,41 @@ import { parseScheduleInput } from './scheduler/parser';
 import { ScheduledJob } from './scheduler/types';
 import { ChatMessage } from './news/types';
 import { transcribeAudio } from './news/transcriber';
+
+const MAX_DIGEST_ATTEMPTS = 6;
+
+/** Posting terjadwal. Kalau gagal, dicoba lagi tiap 10 menit dan admin diberi tahu. */
+async function runScheduledDigest(env: Env, attempt: number): Promise<void> {
+  const result = await executeDailyNewsPosting(env, false);
+  const { dateStr } = getWibInfo();
+  const key = `digest_retry:${dateStr}`;
+  const done =
+    result.success ||
+    (await hasPostedToday(env.AI_NEWS_KV, dateStr)) ||
+    (await isPostingPaused(env.AI_NEWS_KV));
+  if (done) {
+    if (attempt > 1) await env.AI_NEWS_KV.delete(key);
+    return;
+  }
+  await env.AI_NEWS_KV.put(key, String(attempt), { expirationTtl: 24 * 60 * 60 });
+  if (attempt === 1 || attempt === MAX_DIGEST_ATTEMPTS) {
+    const note =
+      attempt === 1 ? 'Akan dicoba lagi tiap 10 menit.' : 'Sudah tidak dicoba lagi hari ini. Pakai /post_now.';
+    await sendTelegramMessage(
+      env.TELEGRAM_TOKEN,
+      getAppConfig(env).admin.userId,
+      `<b>Berita hari ini belum terposting</b>\n${escapeHtml(result.message.slice(0, 500))}\n${note}`
+    );
+  }
+}
+
+async function retryFailedDigest(env: Env): Promise<void> {
+  if (new Date().getUTCMinutes() % 10 !== 0) return;
+  const { dateStr } = getWibInfo();
+  const attempts = Number(await env.AI_NEWS_KV.get(`digest_retry:${dateStr}`));
+  if (!attempts || attempts >= MAX_DIGEST_ATTEMPTS) return;
+  await runScheduledDigest(env, attempts + 1);
+}
 
 // Pipeline to execute daily news posting to the channel
 export async function executeDailyNewsPosting(
@@ -126,10 +161,10 @@ export async function executeDailyNewsPosting(
 
     // Strictly 1 post: Daily Deep Dive = 1 focus story; Weekly Recap (Friday) = exactly 5 stories
     const targetCount = shouldRecap ? 5 : 1;
-    let itemsToPost = unposted.slice(0, targetCount);
+    let itemsToPost = await selectStories(unposted, targetCount);
 
     if (itemsToPost.length < (shouldRecap ? 3 : 1) && mergedNews.length > 0) {
-      itemsToPost = mergedNews.slice(0, targetCount);
+      itemsToPost = await selectStories(mergedNews, targetCount);
     }
 
     if (itemsToPost.length === 0) {
@@ -226,7 +261,10 @@ export default {
     // Strictly ONLY trigger daily news posting on the dedicated "0 11 * * *" cron!
     // Never trigger from "* * * * *" or based on wall-clock minutes to eliminate duplicate posting!
     if (event.cron === '0 11 * * *') {
-      ctx.waitUntil(executeDailyNewsPosting(env, false));
+      ctx.waitUntil(runScheduledDigest(env, 1));
+    } else {
+      // Hanya mencoba lagi kalau posting jam 18.00 WIB tadi memang gagal.
+      ctx.waitUntil(retryFailedDigest(env));
     }
     ctx.waitUntil(processDueJobs(env));
   },
@@ -384,7 +422,7 @@ export default {
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
       const targetCount = shouldRecap ? 5 : 1;
-      const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
+      const itemsToPost = await selectStories(unposted.length > 0 ? unposted : candidates, targetCount);
       const digestHtml = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
       return Response.json({

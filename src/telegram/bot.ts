@@ -4,7 +4,7 @@ import {
   getTelegramFile,
   downloadTelegramFile,
 } from './api';
-import { fetchLatestAINews } from '../news/fetcher';
+import { fetchLatestAINews, selectStories } from '../news/fetcher';
 import {
   filterUnpostedNews,
   getRecentPostedHistory,
@@ -53,7 +53,7 @@ import { ScheduledJob } from '../scheduler/types';
 import { ChatMessage } from '../news/types';
 import { stripEmojis, escapeHtml, isValidPublicHttpUrl, sanitizeSecretLeaks } from '../utils/text';
 import { transcribeAudio } from '../news/transcriber';
-import { getAppConfig, buildContextAwareSystemPersona } from '../config';
+import { getAppConfig, buildContextAwareSystemPersona, isSuperAdmin } from '../config';
 
 export interface TelegramVoice {
   file_id: string;
@@ -447,7 +447,7 @@ export async function handleTelegramUpdate(
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
       const targetCount = shouldRecap ? 5 : 1;
-      const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
+      const itemsToPost = await selectStories(unposted.length > 0 ? unposted : candidates, targetCount);
       const digest = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
       await sendTelegramMessage(token, chatId, voicePrefix + digest);
@@ -886,7 +886,7 @@ export async function handleTelegramUpdate(
       const candidates = await fetchLatestAINews();
       const unposted = await filterUnpostedNews(env.AI_NEWS_KV, candidates);
       const targetCount = shouldRecap ? 5 : 1;
-      const itemsToPost = unposted.length > 0 ? unposted.slice(0, targetCount) : candidates.slice(0, targetCount);
+      const itemsToPost = await selectStories(unposted.length > 0 ? unposted : candidates, targetCount);
       const digest = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
 
       await sendTelegramMessage(token, chatId, digest);
