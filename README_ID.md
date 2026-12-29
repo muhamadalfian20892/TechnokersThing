@@ -14,6 +14,10 @@ Karena projek ini open source, semua identitas dan ID Telegram admin sekarang ud
 
 ## Log Pembaruan (Update Log)
 
+New on 12/29/2026:
+	Posting harian sekarang punya gambar yang dirancang dari isi beritanya, lengkap dengan altText yang ditulis dari gambar yang benar-benar jadi. Gambar yang tidak nyambung ditolak dan dibuat ulang, dan berita tetap tayang tanpa gambar kalau semuanya gagal.
+	Menghapus provider AI cadangan karena layanannya sudah mati. Semua fitur AI sekarang jalan di Cloudflare Workers AI.
+
 New on 10/04/2026:
 	Walaupun butuh penelusuran mendalam, bug menyebalkan di mana bot selalu nyapa "Halo Muhamad" di awal setiap pesan balasan sekarang udah diberesin total. Bot sekarang paham alur percakapan yang lagi jalan dan bicara wajar layaknya manusia biasa tanpa ngulang salam formal terus-menerus.
 	Menambahkan context-aware persona engine. Bot sekarang ngecek siapa yang kirim pesan: kalau mendeteksi developer atau admin utama, dia langsung bersikap santai sebagai partner dev yang siap bantu koding atau cek sistem. Kalau bicara sama member biasa, bot tetap ramah dan membantu sambil menjaga rahasia internal bot.
@@ -68,28 +72,22 @@ New on 09/25/2026:
 
 ---
 
-## Mesin Dual AI dan Sistem Fallback Otomatis
+## Model AI dan Kuota Gratis
 
-Cloudflare Workers AI itu praktis banget karena kita dikasih jatah gratis 10.000 Neurons setiap hari langsung di jaringan edge Cloudflare. Dalam kondisi normal, bot ini berjalan penuh menggunakan Workers AI gratisan: model `@cf/meta/llama-3.3-70b-instruct-fp8-fast` buat teks dan obrolan, serta `@cf/openai/whisper-large-v3-turbo` buat transkripsi pesan suara.
+Semua fitur AI jalan di Cloudflare Workers AI dengan jatah gratis 10.000 Neurons per hari. Kalau model pilihanmu gagal, bot otomatis mencoba `@cf/aisingapore/gemma-sea-lion-v4-27b-it`, lalu `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. Pesan suara ditranskripsi oleh Whisper, dengan Whisper Turbo sebagai cadangan.
 
-Masalahnya, kalau channel kamu lagi aktif banget bikin rangkuman berita panjang atau ada banyak orang yang ngobrol di grup, jatah 10.000 Neurons harian Cloudflare itu bisa habis sewaktu-waktu. Waktu kuota Cloudflare habis atau jaringannya mendadak rate limit, bot ini gak bakal mendadak mati, bengong, atau ngirimin pesan error kaku ke pengguna.
+Kalau kuota harian habis, fitur AI berhenti sampai pulih jam 07.00 WIB, tanpa tagihan. Posting harian yang gagal dicoba lagi tiap 10 menit. Pantau pemakaian teks lewat `/usage`, dan ganti model lewat `/setmodel <id>`.
 
-Bot ini udah dilengkapi arsitektur cadangan otomatis (failover):
+## Gambar Berita dan altText
 
-1. Pengalihan Otomatis Tanpa Gangguan:
-   Setiap kali panggilan ke Cloudflare Workers AI gagal, kena limit kuota harian, atau menghasilkan respons kosong, fungsi `runUnifiedAiCompletion` bakal langsung menangkap error tersebut. Sistem otomatis mencatat log audit (`CF_AI_FAILOVER_TO_BACKUP`) ke KV, lalu mengalihkan percakapan ke provider AI cadangan detik itu juga. Lawan bicara di Telegram gak bakal ngerasa ada kendala karena balasannya tetap datang dengan mulus.
+Kodenya ada di `src/news/illustration.ts`:
 
-2. Mendukung Semua Provider Kompatibel OpenAI:
-   Mesin cadangan ini memanfaatkan format standar OpenAI API lewat variabel `BACKUP_AI_URL` dan `BACKUP_AI_KEY`. Kamu bebas mengarahkan URL cadangan ini ke OpenAI resmi, Groq, OpenRouter, DeepSeek, atau proxy milikmu sendiri. Model cadangan bawaan diatur ke `ag/gemini-3.8-flash-high`, tapi kamu bisa ganti sesukamu.
+1. AI teks merancang satu adegan dari isi berita. Gelombang audio, kode ala matrix, otak menyala, dan papan sirkuit dilarang.
+2. `@cf/black-forest-labs/flux-2-klein-4b` membuat gambarnya.
+3. AI vision melihat hasilnya, menulis altText Indonesia dan Inggris, lalu memberi nilai kecocokan. Gambar dengan nilai di bawah 7 ditolak dan dibuat ulang.
+4. Gambar dikecilkan lewat Cloudflare Images dan disimpan di KV.
 
-3. Fallback Ganda untuk Pesan Suara:
-   Fitur transkripsi pesan suara juga punya cadangan bertingkat. Kalau model Whisper Turbo (`@cf/openai/whisper-large-v3-turbo`) lagi sibuk atau bermasalah, sistem bakal otomatis mencoba transkripsi ulang memakai Whisper standar (`@cf/openai/whisper`).
-
-4. Metrik dan Pemantauan Transparan:
-   Penggunaan bot selalu dicatat rapi ke Cloudflare KV secara terpisah. Kamu bisa cek lewat perintah `/usage` di Telegram atau lewat dashboard web untuk melihat perbandingan berapa kali bot pakai jatah gratis Cloudflare vs berapa kali bot harus lari ke provider cadangan. Jadi kamu tahu persis kapan kuota Cloudflare habis.
-
-5. Pindah Model Kapan Saja:
-   Admin juga bisa ganti model aktif secara manual lewat perintah `/setmodel <id>` kalau pengen sengaja pakai provider cadangan atau pengen nyoba model lain.
+Di Telegram, gambar tampil besar di atas teks dan deskripsinya ditulis di baris "Gambar:". Situs mengambil gambar yang sama lewat `/gambar/pesan/<nomor pesan>`. Kalau kamu fork projek ini, ganti `publicUrl` di `bot.config.json` dengan alamat Worker-mu.
 
 ---
 
@@ -109,7 +107,8 @@ Semua identitas dan batasan kuota bot disimpan di file `bot.config.json` pada ro
     "name": "Technokers AI Bot Pro",
     "username": "tckn_bot",
     "channelId": "@aicomindo",
-    "channelName": "AI Community News Indonesia"
+    "channelName": "AI Community News Indonesia",
+    "publicUrl": "https://nama-worker.akunmu.workers.dev"
   },
   "limits": {
     "defaultDailyUserChatLimit": 40,
@@ -157,7 +156,7 @@ Kalau kamu lebih suka mengatur variabel lewat konfigurasi Cloudflare Worker di `
 
 - /dashboard_code: Menghasilkan kode OTP 6-digit untuk login ke dashboard web (aktif 5 menit).
 - /connectors: Melihat status konektor Blogger dan webhook.
-- /models: Menampilkan daftar model AI Cloudflare dan provider cadangan.
+- /models: Menampilkan daftar model AI Cloudflare.
 - /setmodel <id>: Mengganti model AI aktif langsung dari chat.
 - /usage: Menampilkan statistik token, panggilan HTTP, dan estimasi kuota Neurons Cloudflare.
 - /setlimit <n>: Mengatur batas chat harian pengguna umum (0 untuk mematikan batas).
@@ -195,8 +194,6 @@ Buat file `.dev.vars` di folder utama projek:
 ```env
 TELEGRAM_TOKEN=token_bot_telegram_kamu
 CHANNEL_ID=@username_channel_kamu
-BACKUP_AI_URL=https://api.openai.com/v1
-BACKUP_AI_KEY=api_key_backup_kamu
 TELEGRAM_WEBHOOK_SECRET=token_rahasia_webhook_kamu
 ```
 

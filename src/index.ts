@@ -63,8 +63,17 @@ import { parseScheduleInput } from './scheduler/parser';
 import { ScheduledJob } from './scheduler/types';
 import { ChatMessage } from './news/types';
 import { transcribeAudio } from './news/transcriber';
+import {
+  addAltLine,
+  handleIllustrationRequest,
+  illustrateStories,
+  linkIllustrationToMessage,
+  saveIllustration,
+} from './news/illustration';
 
 const MAX_DIGEST_ATTEMPTS = 6;
+/** Setelah tulisan selesai, gambar ditunggu paling lama selama ini. Berita lebih penting daripada gambarnya. */
+const IMAGE_GRACE_MS = 45_000;
 
 /** Posting terjadwal. Kalau gagal, dicoba lagi tiap 10 menit dan admin diberi tahu. */
 async function runScheduledDigest(env: Env, attempt: number): Promise<void> {
@@ -120,8 +129,8 @@ export async function executeDailyNewsPosting(
     };
   }
 
-  // Acquire in-flight lock for 3 minutes
-  await env.AI_NEWS_KV.put(inProgressKey, 'locked', { expirationTtl: 180 });
+  // Acquire in-flight lock for 6 minutes (tulisan dan gambar)
+  await env.AI_NEWS_KV.put(inProgressKey, 'locked', { expirationTtl: 360 });
 
   try {
     const { dateStr, isFriday, formattedDate } = getWibInfo();
@@ -177,15 +186,35 @@ export async function executeDailyNewsPosting(
 
     // Generate in-depth narrative digest (strictly fits in 1 single Telegram message)
     console.log(`[Scheduler] Generating digest for ${itemsToPost.length} items (shouldRecap=${shouldRecap})...`);
-    const digestHtml = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
+    // Gambar dibuat bersamaan dengan tulisannya supaya posting tidak lebih lama.
+    const imageJob = illustrateStories(env, itemsToPost);
+    let digestHtml = await generateDailyNewsDigest(env, itemsToPost, shouldRecap);
+    const image = await Promise.race([
+      imageJob,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), IMAGE_GRACE_MS)),
+    ]);
+    const headlineText = /<b>([\s\S]*?)<\/b>/.exec(digestHtml)?.[1].replace(/<[^>]*>/g, '') || itemsToPost[0].title;
+    const stored = image
+      ? await saveIllustration(env.AI_NEWS_KV, image, unescapeHtml(headlineText)).catch((err) => {
+          console.error('[Scheduler] Failed to store illustration:', err);
+          return null;
+        })
+      : null;
+    if (stored) digestHtml = addAltLine(digestHtml, stored.alt);
 
     // Publish to Telegram Channel as strictly 1 single post
     console.log(`[Scheduler] Publishing strictly 1 single post to channel ${env.CHANNEL_ID}...`);
     const sendRes = await sendTelegramMessage(env.TELEGRAM_TOKEN, env.CHANNEL_ID, digestHtml, {
       singlePostOnly: true,
+      previewUrl: stored ? `${getAppConfig(env).bot.publicUrl}/gambar/${stored.id}` : undefined,
     });
 
     if (sendRes.ok) {
+      if (stored && sendRes.messageId) {
+        await linkIllustrationToMessage(env.AI_NEWS_KV, sendRes.messageId, stored.id).catch((err) =>
+          console.error('[Scheduler] Failed to link illustration:', err)
+        );
+      }
       console.log(`[Scheduler] Successfully posted 1 single message to ${env.CHANNEL_ID}`);
       await markPostedToday(env.AI_NEWS_KV, dateStr);
 
@@ -215,7 +244,7 @@ export async function executeDailyNewsPosting(
       return {
         success: true,
         postedCount: itemsToPost.length,
-        message: `Digest berhasil diposting ke ${env.CHANNEL_ID} dalam 1 pesan (${shouldRecap ? 'Edisi Recap Jumat - 5 Gebrakan' : 'Edisi Harian Deep Dive - 1 Berita Utama'}).${
+        message: `Digest berhasil diposting ke ${env.CHANNEL_ID} dalam 1 pesan ${stored ? 'dengan gambar' : 'tanpa gambar'} (${shouldRecap ? 'Edisi Recap Jumat - 5 Gebrakan' : 'Edisi Harian Deep Dive - 1 Berita Utama'}).${
           syndicateLogs.length > 0 ? ` Terdistribusi ke ${syndicateLogs.length} konektor.` : ''
         }`,
       };
@@ -243,6 +272,11 @@ function getSessionTokenFromRequest(request: Request): string {
   const cookieHeader = request.headers.get('Cookie') || '';
   const match = /auth_session=([a-f0-9]+)/.exec(cookieHeader);
   return match ? match[1] : '';
+}
+
+function unescapeHtml(text: string): string {
+  const map: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#039;': "'" };
+  return text.replace(/&(?:amp|lt|gt|quot|#0?39);/g, (m) => map[m]);
 }
 
 function escapeHtml(text: string): string {
@@ -278,6 +312,12 @@ export default {
     const url = new URL(request.url);
     const clientIp = request.headers.get('cf-connecting-ip') || '127.0.0.1';
     const config = getAppConfig(env);
+
+    // 0. Gambar berita (publik, hanya baca)
+    if (request.method === 'GET' && url.pathname.startsWith('/gambar/')) {
+      const res = await handleIllustrationRequest(env.AI_NEWS_KV, url);
+      if (res) return res;
+    }
 
     // 1. Telegram Webhook Endpoint
     if (url.pathname === '/telegram/webhook' && request.method === 'POST') {
@@ -393,7 +433,6 @@ export default {
       return Response.json({
         status: 'healthy',
         kvLatencyMs: kvMs,
-        backupProvider: env.BACKUP_AI_URL,
         uptime: 'Cloudflare Edge Global',
       });
     }
@@ -669,7 +708,6 @@ export default {
       try {
         const contentType = request.headers.get('content-type') || '';
         let audioBuffer: ArrayBuffer;
-        let mimeType = 'audio/webm';
 
         if (contentType.includes('multipart/form-data')) {
           const formData = await request.formData();
@@ -678,17 +716,15 @@ export default {
             return Response.json({ ok: false, error: 'File audio tidak ditemukan.' }, { status: 400 });
           }
           audioBuffer = await file.arrayBuffer();
-          mimeType = file.type || 'audio/webm';
         } else {
           audioBuffer = await request.arrayBuffer();
-          mimeType = contentType || 'audio/webm';
         }
 
         if (audioBuffer.byteLength === 0) {
           return Response.json({ ok: false, error: 'Audio kosong.' }, { status: 400 });
         }
 
-        const transcription = await transcribeAudio(env, audioBuffer, mimeType);
+        const transcription = await transcribeAudio(env, audioBuffer);
         const userMessage = (transcription.text || '').trim();
 
         if (!userMessage) {
@@ -1126,8 +1162,6 @@ function renderAdminDashboard(data: {
   chatHistory: ChatMessage[];
   jobs: ScheduledJob[];
 }): string {
-  const cfModels = data.models.filter((m) => m.provider === 'cloudflare');
-  const backupModels = data.models.filter((m) => m.provider === 'backup');
 
   const blogger = data.connectors.find((c) => c.id === 'google-blogger') || {
     id: 'google-blogger',
@@ -1549,7 +1583,7 @@ function renderAdminDashboard(data: {
         <section class="card" aria-labelledby="sec-model">
           <h2 id="sec-model">🧠 Model AI Aktif</h2>
           <p>Model ID: <code>${data.activeModel}</code></p>
-          <p>Provider: <b>${data.activeModel.startsWith('@cf/') ? 'Cloudflare Workers AI' : 'Backup OpenAI API'}</b></p>
+          <p>Provider: <b>Cloudflare Workers AI</b></p>
           <p>Edisi Hari Ini: <b>${data.isFriday ? 'Weekly Tech Recap (5 Berita)' : 'Daily AI Deep Dive (1 Berita Utama ~2000 Karakter)'}</b></p>
         </section>
 
@@ -1568,9 +1602,8 @@ function renderAdminDashboard(data: {
         <section class="card" aria-labelledby="sec-usage">
           <h2 id="sec-usage">📊 Pemakaian Kuota Hari Ini</h2>
           <p>Cloudflare AI Runs: <b>${data.usage.aiGenerations || 0} kali</b></p>
-          <p>Backup AI Runs: <b>${data.usage.backupAiRequests || 0} kali</b></p>
           <p>Estimasi Neurons Cloudflare: <b>${data.usage.neuronsEstimated || 0} / 10.000</b></p>
-          <p style="font-size: 0.85rem; color: #94a3b8;">*Failover otomatis ke Backup API jika limit Cloudflare tercapai.</p>
+          <p style="font-size: 0.85rem; color: #94a3b8;">*Kuota gratis pulih setiap jam 07.00 WIB.</p>
         </section>
       </div>
 
@@ -1580,10 +1613,7 @@ function renderAdminDashboard(data: {
         <label for="modelSelector">Pilih model AI untuk kurasi postingan berita & chat bot:</label>
         <select id="modelSelector" aria-label="Pilihan Model AI">
           <optgroup label="☁️ Cloudflare Workers AI">
-            ${cfModels.map((m) => `<option value="${m.id}" ${m.id === data.activeModel ? 'selected' : ''}>${m.id} (${m.author})</option>`).join('')}
-          </optgroup>
-          <optgroup label="🔄 Backup OpenAI Compatible API (api.mrido1.my.id)">
-            ${backupModels.map((m) => `<option value="${m.id}" ${m.id === data.activeModel ? 'selected' : ''}>${m.id} (${m.author})</option>`).join('')}
+            ${data.models.map((m) => `<option value="${m.id}" ${m.id === data.activeModel ? 'selected' : ''}>${m.id} (${m.author})</option>`).join('')}
           </optgroup>
         </select>
         <button class="btn btn-primary" onclick="switchModel()" aria-label="Terapkan model AI yang dipilih">Terapkan Model Ini</button>

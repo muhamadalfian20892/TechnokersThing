@@ -18,6 +18,7 @@
  * - BOT_USERNAME
  * - CHANNEL_ID
  * - CHANNEL_NAME
+ * - PUBLIC_URL
  * - DEFAULT_DAILY_LIMIT
  * - TELEGRAM_WEBHOOK_SECRET
  */
@@ -37,6 +38,8 @@ export interface BotConfig {
   username: string;
   channelId: string;
   channelName: string;
+  /** Alamat publik Worker ini, tanpa garis miring di akhir. */
+  publicUrl: string;
 }
 
 export interface LimitsConfig {
@@ -78,6 +81,7 @@ export function getAppConfig(env?: Record<string, any>): AppConfig {
   const botUsername = String(e.BOT_USERNAME || DEFAULT_APP_CONFIG.bot.username).replace(/^@/, '').trim();
   const channelId = String(e.CHANNEL_ID || DEFAULT_APP_CONFIG.bot.channelId).trim();
   const channelName = String(e.CHANNEL_NAME || DEFAULT_APP_CONFIG.bot.channelName).trim();
+  const publicUrl = String(e.PUBLIC_URL || DEFAULT_APP_CONFIG.bot.publicUrl).trim().replace(/\/+$/, '');
 
   const dailyLimitParsed = parseInt(String(e.DEFAULT_DAILY_LIMIT || ''), 10);
   const defaultDailyUserChatLimit = !isNaN(dailyLimitParsed) && dailyLimitParsed >= 0
@@ -98,6 +102,7 @@ export function getAppConfig(env?: Record<string, any>): AppConfig {
       username: botUsername,
       channelId: channelId,
       channelName: channelName,
+      publicUrl,
     },
     limits: {
       ...DEFAULT_APP_CONFIG.limits,

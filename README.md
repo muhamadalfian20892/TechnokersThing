@@ -14,6 +14,10 @@ Since this project is open source, none of my personal details or admin IDs are 
 
 ## Update Log
 
+New on 12/29/2026:
+	Daily posts now come with an illustration designed from the story itself, plus alt text written from the finished picture. Pictures that do not match the story are rejected and redrawn, and the post still goes out without one if every attempt fails.
+	Removed the backup AI provider because the service is gone. All AI features now run on Cloudflare Workers AI.
+
 New on 10/04/2026:
 	Though it took quite a bit of tracking down, the annoying bug where the bot kept saying "Halo Muhamad" at the beginning of literally every single reply has been completely resolved. The bot now understands conversational flow and talks like a normal human being rather than greeting you repeatedly on every message.
 	Added the context-aware persona engine. The bot now inspects who is sending the message: if it recognizes the developer/admin, it acts like a knowledgeable, personal dev assistant ready to debug or run tasks. If it is talking to a regular user, it stays helpful and approachable while keeping internal tokens and admin functions strictly protected.
@@ -68,28 +72,22 @@ New on 09/25/2026:
 
 ---
 
-## Dual AI Architecture and Automatic Fallback
+## AI Models and the Free Quota
 
-Cloudflare Workers AI is an awesome edge compute platform: it gives you 10,000 free Neurons every single day, which is plenty for personal use and small groups. Under normal circumstances, the bot runs entirely on Cloudflare Workers AI using `@cf/meta/llama-3.3-70b-instruct-fp8-fast` for text generation and `@cf/openai/whisper-large-v3-turbo` for voice transcription.
+Every AI feature runs on Cloudflare Workers AI and its free 10,000 Neurons per day. If your selected model fails, the bot tries `@cf/aisingapore/gemma-sea-lion-v4-27b-it`, then `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. Voice notes are transcribed by Whisper, with Whisper Turbo as a fallback.
 
-However, if your channel generates lots of news recaps or your community members chat actively, that free quota can run out. When Cloudflare's daily limits are hit (or if Cloudflare Workers AI temporarily throws an error or rate limits a request), the bot doesn't crash, hang, or send an error message to the user.
+When the daily quota runs out, AI features pause until it resets at 00:00 UTC, with no charge. A failed daily post is retried every 10 minutes. Check text usage with `/usage` and switch models with `/setmodel <id>`.
 
-Instead, the bot uses an automated multi-tiered fallback architecture:
+## News Images and Alt Text
 
-1. Seamless Failover:
-   Whenever an API call to Cloudflare Workers AI encounters an error, timeout, or rate limit, `runUnifiedAiCompletion` catches the exception immediately. It writes a quick audit record (`CF_AI_FAILOVER_TO_BACKUP`) to KV and immediately reroutes the exact prompt and message history to the backup provider without interrupting the conversation.
+The code lives in `src/news/illustration.ts`:
 
-2. Any OpenAI-Compatible Provider:
-   The backup engine connects to any standard OpenAI-compatible API via `BACKUP_AI_URL` and `BACKUP_AI_KEY`. You can point this to OpenAI, Groq, OpenRouter, DeepSeek, or your own self-hosted gateway. The default fallback model is set to `ag/gemini-3.8-flash-high`, but you can customize this as needed.
+1. A text model designs one scene from the story. Sound waves, matrix-style code, glowing brains, and circuit boards are banned.
+2. `@cf/black-forest-labs/flux-2-klein-4b` draws it.
+3. A vision model looks at the result, writes Indonesian and English alt text, and scores how well it fits. Anything below 7 is rejected and redrawn.
+4. The picture is compressed with Cloudflare Images and stored in KV.
 
-3. Audio Transcription Fallback:
-   Voice note transcriptions also have redundancy. If the turbo model (`@cf/openai/whisper-large-v3-turbo`) encounters issues, the transcriber automatically retries with standard Whisper (`@cf/openai/whisper`) before giving up.
-
-4. Transparent Metrics and Observability:
-   The bot keeps track of every request in Cloudflare KV. Using the `/usage` command in Telegram or opening the web dashboard shows a clean split between primary Cloudflare generations and backup API requests. You always know exactly how many requests were saved by the fallback engine.
-
-5. Manual Override:
-   Admins can also switch models at any time using `/setmodel <id>` to explicitly prefer the backup engine or test specific models.
+On Telegram the picture appears large above the text, and its description is written on a "Gambar:" line. The website reads the same picture from `/gambar/pesan/<message id>`. If you fork this project, change `publicUrl` in `bot.config.json` to your own Worker address.
 
 ---
 
@@ -109,7 +107,8 @@ All bot identities and limits are stored in `bot.config.json` at the root of the
     "name": "Technokers AI Bot Pro",
     "username": "tckn_bot",
     "channelId": "@aicomindo",
-    "channelName": "AI Community News Indonesia"
+    "channelName": "AI Community News Indonesia",
+    "publicUrl": "https://your-worker.your-account.workers.dev"
   },
   "limits": {
     "defaultDailyUserChatLimit": 40,
@@ -157,7 +156,7 @@ If you prefer to configure the bot via Cloudflare Worker environment variables i
 
 - /dashboard_code: Generates a single-use 6-digit OTP to log into the web dashboard (valid for 5 minutes).
 - /connectors: Checks the status of Blogger and webhook syndication.
-- /models: Lists available Cloudflare and backup AI models.
+- /models: Lists available Cloudflare AI models.
 - /setmodel <id>: Changes the active model on the fly.
 - /usage: Displays token statistics, request counts, and estimated Cloudflare Neurons usage.
 - /setlimit <n>: Updates the daily chat limit for non-admin users (0 to disable).
@@ -195,8 +194,6 @@ Create a `.dev.vars` file in the project root:
 ```env
 TELEGRAM_TOKEN=your_telegram_bot_token
 CHANNEL_ID=@your_channel_username
-BACKUP_AI_URL=https://api.openai.com/v1
-BACKUP_AI_KEY=your_backup_api_key
 TELEGRAM_WEBHOOK_SECRET=your_webhook_secret
 ```
 

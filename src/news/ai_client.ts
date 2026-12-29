@@ -9,7 +9,6 @@ export interface ToolCall {
 
 export interface AiCompletionResult {
   text: string;
-  provider: 'cloudflare' | 'backup';
   modelUsed: string;
   toolCalls?: ToolCall[];
 }
@@ -60,104 +59,12 @@ export function extractToolCallsFromText(text: string): { cleanedText: string; t
   return { cleanedText: cleaned, toolCalls };
 }
 
-export async function callBackupOpenAi(
-  url: string,
-  apiKey: string,
-  model: string,
-  messages: ChatMessage[],
-  maxTokens: number = 2000,
-  tools?: any[]
-): Promise<{ text: string; toolCalls?: ToolCall[] }> {
-  if (!url || !apiKey) {
-    throw new Error('Backup AI endpoint (BACKUP_AI_URL / BACKUP_AI_KEY) belum dikonfigurasi.');
-  }
-  const endpoint = `${url.replace(/\/+$/, '')}/chat/completions`;
-
-  const bodyPayload: any = {
-    model,
-    messages,
-    max_tokens: maxTokens,
-    stream: false,
-    temperature: 0.7,
-  };
-
-  if (tools && tools.length > 0) {
-    bodyPayload.tools = tools;
-    bodyPayload.tool_choice = 'auto';
-  }
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(bodyPayload),
-  });
-
-  if (!res.ok) {
-    const errorText = await res.text();
-    throw new Error(`Backup AI API returned ${res.status}: ${errorText}`);
-  }
-
-  const data = (await res.json()) as {
-    choices?: Array<{
-      message?: {
-        content?: string;
-        tool_calls?: Array<{
-          id?: string;
-          type?: string;
-          function?: { name?: string; arguments?: string | Record<string, any> };
-        }>;
-      };
-    }>;
-  };
-
-  const choice = data.choices?.[0];
-  const messageObj = choice?.message;
-  let text = messageObj?.content?.trim() || '';
-
-  const nativeToolCalls: ToolCall[] = [];
-  if (Array.isArray(messageObj?.tool_calls) && messageObj.tool_calls.length > 0) {
-    for (const tc of messageObj.tool_calls) {
-      if (tc.function?.name) {
-        let args: Record<string, any> = {};
-        if (typeof tc.function.arguments === 'string') {
-          try {
-            args = JSON.parse(tc.function.arguments);
-          } catch {
-            args = {};
-          }
-        } else if (typeof tc.function.arguments === 'object') {
-          args = tc.function.arguments || {};
-        }
-
-        nativeToolCalls.push({
-          id: tc.id,
-          name: tc.function.name,
-          arguments: args,
-        });
-      }
-    }
-  }
-
-  // Also extract text-based tool calls if any
-  const textExtraction = extractToolCallsFromText(text);
-  const combinedToolCalls = [...nativeToolCalls, ...textExtraction.toolCalls];
-
-  return {
-    text: textExtraction.cleanedText || text,
-    toolCalls: combinedToolCalls.length > 0 ? combinedToolCalls : undefined,
-  };
-}
-
 /** Model Workers AI (paket gratis) yang dipakai bila model pilihan gagal. */
 export const CF_FALLBACK_MODELS = [
   '@cf/aisingapore/gemma-sea-lion-v4-27b-it',
   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
 ];
 const CF_TIMEOUT_MS = 90_000;
-const BACKUP_TIMEOUT_MS = 45_000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: any;
@@ -202,7 +109,7 @@ function normalizeForWorkersAi(messages: ChatMessage[], tools?: any[]) {
   return [{ role: 'system', content: system.join('\n\n') }, ...turns];
 }
 
-async function callWorkersAi(
+export async function callWorkersAi(
   env: Env,
   model: string,
   messages: ChatMessage[],
@@ -214,6 +121,8 @@ async function callWorkersAi(
       messages: normalizeForWorkersAi(messages, tools),
       max_tokens: maxTokens,
       temperature: 0.6,
+      // Qwen berpikir panjang secara bawaan; itu menghabiskan jatah token sebelum menjawab.
+      ...(model.includes('/qwen3') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
     } as any) as Promise<unknown>,
     CF_TIMEOUT_MS,
     'Cloudflare Workers AI'
@@ -247,24 +156,16 @@ export async function runUnifiedAiCompletion(
   const errors: string[] = [];
 
   for (const model of candidates) {
-    const isCloudflare = model.startsWith('@cf/');
     console.log(`[AI Engine] Trying model ${model}...`);
     try {
-      const result = isCloudflare
-        ? await callWorkersAi(env, model, messages, maxTokens, tools)
-        : await withTimeout(
-            callBackupOpenAi(env.BACKUP_AI_URL, env.BACKUP_AI_KEY, model, messages, maxTokens, tools),
-            BACKUP_TIMEOUT_MS,
-            'Backup AI'
-          );
+      const result = await callWorkersAi(env, model, messages, maxTokens, tools);
       if (!result.toolCalls && !accept(result.text)) {
         throw new Error(`Jawaban kosong atau terlalu pendek (${result.text.length} karakter)`);
       }
       const estTokens = Math.round((result.text.length + (result.toolCalls ? 200 : 0)) / 4);
-      await recordUsage(env.AI_NEWS_KV, estTokens, true, !isCloudflare);
+      await recordUsage(env.AI_NEWS_KV, estTokens);
       return {
         text: result.text,
-        provider: isCloudflare ? 'cloudflare' : 'backup',
         modelUsed: model,
         toolCalls: result.toolCalls,
       };

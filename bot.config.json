@@ -9,7 +9,8 @@
     "name": "Technokers AI Assistant",
     "username": "tckn_bot",
     "channelId": "@aicomindo",
-    "channelName": "AI Community News Indonesia"
+    "channelName": "AI Community News Indonesia",
+    "publicUrl": "https://technokersthing.hafiyanajah.workers.dev"
   },
   "limits": {
     "defaultDailyUserChatLimit": 20,

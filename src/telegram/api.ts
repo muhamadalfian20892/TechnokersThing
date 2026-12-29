@@ -12,6 +12,8 @@ export interface SendTelegramMessageOptions {
   disableWebPagePreview?: boolean;
   replyToMessageId?: number;
   singlePostOnly?: boolean;
+  /** Halaman yang gambarnya ditampilkan besar di atas teks. */
+  previewUrl?: string;
 }
 
 export function truncateToSinglePost(text: string, maxChars: number = 3900): string {
@@ -88,17 +90,22 @@ async function sendSingleMessage(
     parseMode?: 'HTML' | 'Markdown' | 'MarkdownV2';
     disableWebPagePreview?: boolean;
     replyToMessageId?: number;
+    previewUrl?: string;
   }
 ): Promise<{ ok: boolean; messageId?: number; description?: string }> {
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
 
   const cleanText = stripEmojis(text);
 
+  const linkPreview = options?.previewUrl
+    ? { url: options.previewUrl, prefer_large_media: true, show_above_text: true }
+    : { is_disabled: options?.disableWebPagePreview ?? true };
+
   const payload: Record<string, unknown> = {
     chat_id: chatId,
     text: cleanText,
     parse_mode: options?.parseMode ?? 'HTML',
-    disable_web_page_preview: options?.disableWebPagePreview ?? true,
+    link_preview_options: linkPreview,
   };
 
   if (options?.replyToMessageId) {
@@ -125,7 +132,7 @@ async function sendSingleMessage(
           body: JSON.stringify({
             chat_id: chatId,
             text: stripBasicHtml(text),
-            disable_web_page_preview: true,
+            link_preview_options: linkPreview,
           }),
         });
         const plainData = (await plainRes.json()) as TelegramResponse<{ message_id: number }>;

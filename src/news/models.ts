@@ -26,71 +26,7 @@ export const DEFAULT_MODELS: CloudflareModelItem[] = [
     provider: 'cloudflare',
     description: 'Reasoning model distilled from DeepSeek R1.',
   },
-  {
-    id: 'ag/gemini-3.8-flash-high',
-    name: 'Gemini 3.8 Flash High',
-    author: 'Google (Backup Provider)',
-    task: 'Text Generation',
-    provider: 'backup',
-    description: 'Fast, high quality reasoning model on backup OpenAI provider.',
-  },
-  {
-    id: 'ag/claude-sonnet-4-6',
-    name: 'Claude Sonnet 4.6',
-    author: 'Anthropic (Backup Provider)',
-    task: 'Text Generation',
-    provider: 'backup',
-    description: 'Premium reasoning and nuanced writing on backup provider.',
-  },
-  {
-    id: 'xai/grok-4.6',
-    name: 'Grok 4.6',
-    author: 'xAI (Backup Provider)',
-    task: 'Text Generation',
-    provider: 'backup',
-    description: 'High performance frontier model on backup provider.',
-  },
-  {
-    id: 'nvidia/deepseek-ai/deepseek-v4-pro',
-    name: 'DeepSeek v4 Pro',
-    author: 'DeepSeek / NVIDIA (Backup Provider)',
-    task: 'Text Generation',
-    provider: 'backup',
-    description: 'Ultra fast large context model on backup provider.',
-  },
 ];
-
-// Fetch models from Backup OpenAI compatible endpoint
-async function fetchBackupModels(url: string, apiKey: string): Promise<CloudflareModelItem[]> {
-  try {
-    const endpoint = `${url.replace(/\/+$/, '')}/models`;
-    const res = await fetch(endpoint, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-    if (!res.ok) return [];
-
-    const data = (await res.json()) as {
-      data?: Array<{ id: string; owned_by?: string; context_length?: number }>;
-    };
-
-    if (!data.data) return [];
-
-    // Filter relevant chat / text generation models
-    return data.data
-      .filter((m) => !m.id.includes('asr') && !m.id.includes('whisper'))
-      .map((m) => ({
-        id: m.id,
-        name: m.id.split('/').pop() || m.id,
-        author: m.owned_by ? `${m.owned_by.toUpperCase()} (Backup API)` : 'Backup API',
-        task: 'Text Generation',
-        provider: 'backup' as const,
-        description: `Context: ${m.context_length ? `${(m.context_length / 1000).toFixed(0)}k` : 'Large'}`,
-      }));
-  } catch (err) {
-    console.warn('Error fetching backup models:', err);
-    return [];
-  }
-}
 
 // Fetch live Cloudflare models catalog
 async function fetchCloudflareDocsModels(): Promise<CloudflareModelItem[]> {
@@ -144,12 +80,12 @@ async function fetchCloudflareDocsModels(): Promise<CloudflareModelItem[]> {
   }
 }
 
-// Master model catalog combining Cloudflare AI & Backup Provider
+// Master model catalog: curated defaults + live Cloudflare catalog
 export async function fetchAllAvailableModels(
   env: Env,
   useCache: boolean = true
 ): Promise<CloudflareModelItem[]> {
-  const cacheKey = 'cache:all_available_models_v2';
+  const cacheKey = 'cache:all_available_models_v3';
 
   if (useCache && env.AI_NEWS_KV) {
     const cached = await env.AI_NEWS_KV.get(cacheKey);
@@ -162,17 +98,13 @@ export async function fetchAllAvailableModels(
     }
   }
 
-  const [cfModels, backupModels] = await Promise.all([
-    fetchCloudflareDocsModels(),
-    fetchBackupModels(env.BACKUP_AI_URL, env.BACKUP_AI_KEY),
-  ]);
+  const cfModels = await fetchCloudflareDocsModels();
 
   const map = new Map<string, CloudflareModelItem>();
 
   // Add default curated first
   for (const m of DEFAULT_MODELS) map.set(m.id, m);
   for (const m of cfModels) if (!map.has(m.id)) map.set(m.id, m);
-  for (const m of backupModels) if (!map.has(m.id)) map.set(m.id, m);
 
   const combined = Array.from(map.values());
 

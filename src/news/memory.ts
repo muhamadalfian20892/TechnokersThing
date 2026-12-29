@@ -75,11 +75,12 @@ export async function clearPostedTodayLock(kv: KVNamespace, wibDateStr: string):
 // 2. Active Model Selection
 // ==========================================
 
-export const DEFAULT_MODEL = 'ag/gemini-3.8-flash-high';
+export const DEFAULT_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it';
 
 export async function getActiveModel(kv: KVNamespace): Promise<string> {
-  const model = await kv.get('config:active_model');
-  return model ? model.trim() : DEFAULT_MODEL;
+  const model = (await kv.get('config:active_model'))?.trim();
+  // Pilihan lama dari penyedia cadangan yang sudah dihapus diabaikan.
+  return model?.startsWith('@cf/') ? model : DEFAULT_MODEL;
 }
 
 export async function setActiveModel(kv: KVNamespace, modelId: string): Promise<void> {
@@ -94,8 +95,7 @@ export async function setActiveModel(kv: KVNamespace, modelId: string): Promise<
 export async function recordUsage(
   kv: KVNamespace,
   tokensEstimated: number = 0,
-  isAiGen: boolean = true,
-  isBackup: boolean = false
+  isAiGen: boolean = true
 ): Promise<void> {
   const today = new Date().toISOString().slice(0, 10);
   const key = `usage:${today}`;
@@ -107,7 +107,6 @@ export async function recordUsage(
     aiGenerations: 0,
     totalTokensEstimated: 0,
     neuronsEstimated: 0,
-    backupAiRequests: 0,
   };
 
   if (raw) {
@@ -122,11 +121,7 @@ export async function recordUsage(
   if (isAiGen) {
     metric.aiGenerations += 1;
     metric.totalTokensEstimated += tokensEstimated;
-    if (isBackup) {
-      metric.backupAiRequests = (metric.backupAiRequests || 0) + 1;
-    } else {
-      metric.neuronsEstimated += Math.round(tokensEstimated * 1.2);
-    }
+    metric.neuronsEstimated += Math.round(tokensEstimated * 1.2);
   }
 
   await kv.put(key, JSON.stringify(metric), { expirationTtl: 14 * 24 * 60 * 60 });
@@ -148,7 +143,6 @@ export async function getUsageStats(kv: KVNamespace, dateStr?: string): Promise<
     aiGenerations: 0,
     totalTokensEstimated: 0,
     neuronsEstimated: 0,
-    backupAiRequests: 0,
   };
 }
 

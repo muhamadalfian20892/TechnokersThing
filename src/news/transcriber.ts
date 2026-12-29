@@ -1,9 +1,9 @@
-import { recordUsage, addAuditLog } from './memory';
+import { recordUsage } from './memory';
 import { stripEmojis } from '../utils/text';
 
 export interface TranscriptionResult {
   text: string;
-  provider: 'cloudflare' | 'cloudflare-turbo' | 'backup';
+  provider: 'cloudflare' | 'cloudflare-turbo';
   modelUsed: string;
 }
 
@@ -66,8 +66,7 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
  */
 export async function transcribeAudio(
   env: Env,
-  audioBuffer: ArrayBuffer,
-  mimeType?: string
+  audioBuffer: ArrayBuffer
 ): Promise<TranscriptionResult> {
   const uint8 = new Uint8Array(audioBuffer);
   const audioBytes = Array.from(uint8);
@@ -85,7 +84,7 @@ export async function transcribeAudio(
       if (!isHallucinationOrEmpty(rawText)) {
         const clean = stripEmojis(rawText);
         const estTokens = Math.max(10, Math.round(clean.length / 4));
-        await recordUsage(env.AI_NEWS_KV, estTokens, true, false);
+        await recordUsage(env.AI_NEWS_KV, estTokens);
         return {
           text: clean,
           provider: 'cloudflare',
@@ -110,7 +109,7 @@ export async function transcribeAudio(
       if (!isHallucinationOrEmpty(rawText)) {
         const clean = stripEmojis(rawText);
         const estTokens = Math.max(10, Math.round(clean.length / 4));
-        await recordUsage(env.AI_NEWS_KV, estTokens, true, false);
+        await recordUsage(env.AI_NEWS_KV, estTokens);
         return {
           text: clean,
           provider: 'cloudflare-turbo',
@@ -120,89 +119,6 @@ export async function transcribeAudio(
     }
   } catch (turboErr) {
     console.warn('[Transcriber] Secondary @cf/openai/whisper-large-v3-turbo failed:', turboErr);
-  }
-
-  // 3. Multimodal Backup Provider Fallback (ag/gemini-3.8-flash-high)
-  // Uses input_audio to transcribe speech with high resilience
-  try {
-    console.log('[Transcriber] Falling back to Backup Provider ag/gemini-3.8-flash-high with input_audio...');
-    const backupEndpoint = `${env.BACKUP_AI_URL.replace(/\/+$/, '')}/chat/completions`;
-    const format = mimeType && mimeType.includes('wav') ? 'wav' : 'mp3';
-
-    const res = await fetch(backupEndpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.BACKUP_AI_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'ag/gemini-3.8-flash-high',
-        stream: false,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'text',
-                text: 'Transkripsikan seluruh ucapan atau isi dari audio ini secara akurat dalam bahasa yang diucapkan. Jangan tambahkan komentar pengantar, tanda kutip, atau penjelasan apa pun. Jika audio hening atau tidak ada suara manusia yang dapat dimengerti, balas HANYA dengan [KOSONG].',
-              },
-              {
-                type: 'input_audio',
-                input_audio: {
-                  data: base64Audio,
-                  format: format,
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    });
-
-    if (res.ok) {
-      const rawBody = await res.text();
-      let text = '';
-
-      // Safely handle both standard JSON response and SSE data stream lines
-      try {
-        const data = JSON.parse(rawBody);
-        text = data.choices?.[0]?.message?.content?.trim() || '';
-      } catch {
-        const lines = rawBody.split('\n');
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (trimmed.startsWith('data:') && !trimmed.includes('[DONE]')) {
-            try {
-              const chunkJson = JSON.parse(trimmed.slice(5).trim());
-              const delta = chunkJson.choices?.[0]?.delta?.content || chunkJson.choices?.[0]?.message?.content || '';
-              text += delta;
-            } catch {}
-          }
-        }
-        text = text.trim();
-      }
-
-      if (text && !text.includes('[KOSONG]') && !isHallucinationOrEmpty(text)) {
-        const clean = stripEmojis(text);
-        const estTokens = Math.max(10, Math.round(clean.length / 4));
-        await recordUsage(env.AI_NEWS_KV, estTokens, true, true);
-        await addAuditLog(
-          env.AI_NEWS_KV,
-          'TRANSCRIBER_BACKUP_USED',
-          'System',
-          'Used ag/gemini-3.8-flash-high for audio transcription'
-        );
-        return {
-          text: clean,
-          provider: 'backup',
-          modelUsed: 'ag/gemini-3.8-flash-high',
-        };
-      }
-    } else {
-      console.warn('[Transcriber] Backup audio API returned non-OK status:', res.status);
-    }
-  } catch (backupErr) {
-    console.error('[Transcriber] Backup audio transcription error:', backupErr);
   }
 
   // If all failed or audio was genuinely silent

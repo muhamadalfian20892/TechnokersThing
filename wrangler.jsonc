@@ -7,6 +7,9 @@
   "ai": {
     "binding": "AI"
   },
+  "images": {
+    "binding": "IMAGES"
+  },
   "kv_namespaces": [
     {
       "binding": "AI_NEWS_KV",
@@ -20,8 +23,6 @@
     ]
   },
   "vars": {
-    "CHANNEL_ID": "@aicomindo",
-    "BACKUP_AI_URL": "https://api.mrido1.my.id/v1",
-    "BACKUP_AI_KEY": "sk-f67c79a11d5aa798-ljy78q-0e793017"
+    "CHANNEL_ID": "@aicomindo"
   }
 }

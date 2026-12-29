@@ -249,11 +249,7 @@ export async function handleTelegramUpdate(
     }
 
     // 3. Transcribe speech to text with dual-engine failover
-    const transcription = await transcribeAudio(
-      env,
-      downloadRes.buffer,
-      audioObj.mime_type || (voice ? 'audio/ogg' : 'audio/mp3')
-    );
+    const transcription = await transcribeAudio(env, downloadRes.buffer);
 
     if (!transcription.text || transcription.text.trim().length === 0) {
       await sendTelegramMessage(
@@ -346,7 +342,7 @@ export async function handleTelegramUpdate(
           `<b>Perintah Khusus Admin:</b>\n` +
           `• <code>/dashboard_code</code> - Buat kode OTP masuk Web Dashboard (Valid 5 Menit)\n` +
           `• <code>/connectors</code> - Kelola integrasi Blogger, Gmail, & Webhook\n` +
-          `• <code>/models</code> - Daftar model Cloudflare & Backup OpenAI API\n` +
+          `• <code>/models</code> - Daftar model Cloudflare\n` +
           `• <code>/setlimit &lt;angka&gt;</code> - Atur batas chat harian user (0 = disable limit)\n` +
           `• <code>/preview</code> - Pratinjau draf berita hari ini\n` +
           `• <code>/post_now</code> - Kirim langsung digest ke channel ${config.bot.channelName || config.bot.channelId}\n` +
@@ -386,7 +382,7 @@ export async function handleTelegramUpdate(
           `• <code>/dashboard_code</code> - Buat kode OTP masuk dashboard (Valid 5 menit, 1x pakai)\n` +
           `• <code>/connectors</code> - Cek status konektor (Google Blogger, Gmail, Webhooks)\n\n` +
           `<b>Model & Kuota:</b>\n` +
-          `• <code>/models</code> - Daftar model Cloudflare & Backup Provider\n` +
+          `• <code>/models</code> - Daftar model Cloudflare\n` +
           `• <code>/setmodel &lt;id&gt;</code> - Ganti model AI aktif\n` +
           `• <code>/usage</code> - Pantau pemakaian Neurons & kuota harian\n` +
           `• <code>/health</code> - Uji latensi Cloudflare & AI\n\n` +
@@ -710,8 +706,6 @@ export async function handleTelegramUpdate(
       getActiveModel(env.AI_NEWS_KV),
     ]);
 
-    const cfModels = models.filter((m) => m.provider === 'cloudflare');
-    const backupModels = models.filter((m) => m.provider === 'backup');
 
     const formatList = (list: typeof models) =>
       list.slice(0, 8).map((m) => {
@@ -722,32 +716,30 @@ export async function handleTelegramUpdate(
     await sendTelegramMessage(
       token,
       chatId,
-      `<b>Katalog Model AI (Cloudflare & Backup Provider)</b>\n\n` +
+      `<b>Katalog Model AI</b>\n\n` +
         `Model Aktif Saat Ini:\n<code>${activeModel}</code>\n\n` +
-        `<b>Cloudflare Workers AI:</b>\n${formatList(cfModels)}\n\n` +
-        `<b>Backup OpenAI Endpoint (api.mrido1.my.id):</b>\n${formatList(backupModels)}\n\n` +
-        `<b>Cara Ganti Model:</b>\nKetik: <code>/setmodel ag/gemini-3.8-flash-high</code> atau <code>/setmodel @cf/meta/llama-3.3-70b-instruct-fp8-fast</code>`
+        `<b>Cloudflare Workers AI:</b>\n${formatList(models)}\n\n` +
+        `<b>Cara Ganti Model:</b>\nKetik: <code>/setmodel @cf/meta/llama-3.3-70b-instruct-fp8-fast</code>`
     );
     return;
   }
 
   if (text.startsWith('/setmodel')) {
     const modelArg = text.replace('/setmodel', '').trim();
-    if (!modelArg) {
+    if (!modelArg.startsWith('@cf/')) {
       await sendTelegramMessage(
         token,
         chatId,
-        `Masukkan ID model. Contoh:\n<code>/setmodel ag/gemini-3.8-flash-high</code>\natau\n<code>/setmodel @cf/meta/llama-3.3-70b-instruct-fp8-fast</code>`
+        `Masukkan ID model Cloudflare yang diawali @cf/. Contoh:\n<code>/setmodel @cf/meta/llama-3.3-70b-instruct-fp8-fast</code>`
       );
       return;
     }
 
     await setActiveModel(env.AI_NEWS_KV, modelArg);
-    const provider = modelArg.startsWith('@cf/') ? 'Cloudflare Workers AI' : 'Backup OpenAI API';
     await sendTelegramMessage(
       token,
       chatId,
-      `<b>Model AI Berhasil Diperbarui</b>\n\nModel aktif: <code>${modelArg}</code>\nProvider: <b>${provider}</b>.`
+      `<b>Model AI Berhasil Diperbarui</b>\n\nModel aktif: <code>${modelArg}</code>`
     );
     return;
   }
@@ -763,12 +755,11 @@ export async function handleTelegramUpdate(
       chatId,
       `<b>Pemakaian & Kuota Sistem AI</b>\n<i>Hari Ini (${stats.date})</i>\n\n` +
         `<b>Cloudflare AI Calls:</b> ${stats.aiGenerations} kali\n` +
-        `<b>Backup AI Calls:</b> ${stats.backupAiRequests || 0} kali\n` +
         `<b>Total HTTP Requests:</b> ${stats.totalRequests}\n` +
         `<b>Total Token Diproses:</b> ${stats.totalTokensEstimated.toLocaleString('id-ID')} token\n` +
         `<b>Estimasi Neurons Cloudflare:</b> ${stats.neuronsEstimated.toLocaleString('id-ID')} / ${freeTierDailyNeurons.toLocaleString('id-ID')} Neurons\n\n` +
         `[${progressBar}] <b>${pct}%</b>\n\n` +
-        `<i>Jika limit Cloudflare habis, sistem otomatis beralih ke Backup API.</i>`
+        `<i>Jika limit Cloudflare habis, fitur AI berhenti sampai kuota pulih jam 07.00 WIB.</i>`
     );
     return;
   }
@@ -783,8 +774,7 @@ export async function handleTelegramUpdate(
       chatId,
       `<b>Status Kesehatan Sistem:</b>\n\n` +
         `<b>Worker Core:</b> Online & Stabil\n` +
-        `<b>Cloudflare KV Latency:</b> ${kvLatency} ms\n` +
-        `<b>Backup AI Endpoint:</b> Terhubung (${env.BACKUP_AI_URL})`
+        `<b>Cloudflare KV Latency:</b> ${kvLatency} ms`
     );
     return;
   }
@@ -1078,7 +1068,6 @@ PANDUAN OPERASIONAL:
 
     const sanitizedReply = sanitizeSecretLeaks(agentResult.replyText, [
       env.TELEGRAM_TOKEN,
-      env.BACKUP_AI_KEY,
       (env as any).TELEGRAM_WEBHOOK_SECRET,
     ]);
 

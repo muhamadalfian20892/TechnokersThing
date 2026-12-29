@@ -20,7 +20,6 @@ export interface UsageMetric {
   aiGenerations: number;
   totalTokensEstimated: number;
   neuronsEstimated: number;
-  backupAiRequests: number;
 }
 
 export interface AuditLogEntry {
@@ -35,7 +34,7 @@ export interface CloudflareModelItem {
   name: string;
   author: string;
   task: string;
-  provider: 'cloudflare' | 'backup';
+  provider: 'cloudflare';
   description?: string;
 }
 
