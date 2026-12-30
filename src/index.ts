@@ -75,7 +75,20 @@ const MAX_DIGEST_ATTEMPTS = 6;
 /** Setelah tulisan selesai, gambar ditunggu paling lama selama ini. Berita lebih penting daripada gambarnya. */
 const IMAGE_GRACE_MS = 45_000;
 
-/** Posting terjadwal. Kalau gagal, dicoba lagi tiap 10 menit dan admin diberi tahu. */
+/** Galat Workers AI saat jatah gratis harian habis. Panggilan yang ditolak ini tidak memakai jatah. */
+const isQuotaError = (message: string) => /\b4006\b|daily free allocation/i.test(message);
+
+/** Benar pada 10 menit terakhir sebelum tengah malam WIB, yaitu percobaan ulang terakhir hari itu. */
+function isLastRetrySlot(): boolean {
+  const wib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return wib.getUTCHours() === 23 && wib.getUTCMinutes() >= 50;
+}
+
+/**
+ * Posting terjadwal. Kalau gagal, dicoba lagi tiap 10 menit dan admin diberi tahu.
+ * Galat biasa dibatasi MAX_DIGEST_ATTEMPTS. Jatah AI yang habis tidak dihitung: dicoba terus sampai
+ * tengah malam WIB, karena jatahnya bisa pulih berjam-jam setelah jadwal posting.
+ */
 async function runScheduledDigest(env: Env, attempt: number): Promise<void> {
   const result = await executeDailyNewsPosting(env, false);
   const { dateStr } = getWibInfo();
@@ -88,10 +101,16 @@ async function runScheduledDigest(env: Env, attempt: number): Promise<void> {
     if (attempt > 1) await env.AI_NEWS_KV.delete(key);
     return;
   }
-  await env.AI_NEWS_KV.put(key, String(attempt), { expirationTtl: 24 * 60 * 60 });
-  if (attempt === 1 || attempt === MAX_DIGEST_ATTEMPTS) {
-    const note =
-      attempt === 1 ? 'Akan dicoba lagi tiap 10 menit.' : 'Sudah tidak dicoba lagi hari ini. Pakai /post_now.';
+  const quota = isQuotaError(result.message);
+  const counted = quota ? Math.max(1, attempt - 1) : attempt;
+  await env.AI_NEWS_KV.put(key, String(counted), { expirationTtl: 24 * 60 * 60 });
+  const gaveUp = quota ? isLastRetrySlot() : attempt >= MAX_DIGEST_ATTEMPTS;
+  if (attempt === 1 || gaveUp) {
+    const note = gaveUp
+      ? 'Sudah tidak dicoba lagi hari ini. Pakai /post_now.'
+      : quota
+        ? 'Jatah AI gratis Cloudflare sedang habis. Akan dicoba lagi tiap 10 menit sampai tengah malam WIB, jadi berita terposting sendiri begitu jatahnya pulih.'
+        : 'Akan dicoba lagi tiap 10 menit.';
     await sendTelegramMessage(
       env.TELEGRAM_TOKEN,
       getAppConfig(env).admin.userId,
@@ -1603,7 +1622,7 @@ function renderAdminDashboard(data: {
           <h2 id="sec-usage">📊 Pemakaian Kuota Hari Ini</h2>
           <p>Cloudflare AI Runs: <b>${data.usage.aiGenerations || 0} kali</b></p>
           <p>Estimasi Neurons Cloudflare: <b>${data.usage.neuronsEstimated || 0} / 10.000</b></p>
-          <p style="font-size: 0.85rem; color: #94a3b8;">*Kuota gratis pulih setiap jam 07.00 WIB.</p>
+          <p style="font-size: 0.85rem; color: #94a3b8;">*Kuota gratis biasanya pulih jam 07.00 WIB, kadang lebih lambat.</p>
         </section>
       </div>
 

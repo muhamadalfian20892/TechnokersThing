@@ -759,7 +759,7 @@ export async function handleTelegramUpdate(
         `<b>Total Token Diproses:</b> ${stats.totalTokensEstimated.toLocaleString('id-ID')} token\n` +
         `<b>Estimasi Neurons Cloudflare:</b> ${stats.neuronsEstimated.toLocaleString('id-ID')} / ${freeTierDailyNeurons.toLocaleString('id-ID')} Neurons\n\n` +
         `[${progressBar}] <b>${pct}%</b>\n\n` +
-        `<i>Jika limit Cloudflare habis, fitur AI berhenti sampai kuota pulih jam 07.00 WIB.</i>`
+        `<i>Jika limit Cloudflare habis, fitur AI berhenti sampai kuota pulih, biasanya jam 07.00 WIB.</i>`
     );
     return;
   }

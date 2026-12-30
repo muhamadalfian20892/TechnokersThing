@@ -76,7 +76,7 @@ New on 09/25/2026:
 
 Semua fitur AI jalan di Cloudflare Workers AI dengan jatah gratis 10.000 Neurons per hari. Kalau model pilihanmu gagal, bot otomatis mencoba `@cf/aisingapore/gemma-sea-lion-v4-27b-it`, lalu `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. Pesan suara ditranskripsi oleh Whisper, dengan Whisper Turbo sebagai cadangan.
 
-Kalau kuota harian habis, fitur AI berhenti sampai pulih jam 07.00 WIB, tanpa tagihan. Posting harian yang gagal dicoba lagi tiap 10 menit. Pantau pemakaian teks lewat `/usage`, dan ganti model lewat `/setmodel <id>`.
+Kalau kuota harian habis, fitur AI berhenti sampai kuota pulih, tanpa tagihan. Jadwal resminya jam 07.00 WIB, tapi pernah lebih lambat. Kuota ini dipakai bersama semua Worker dan pengujian lokal di akun yang sama. Posting harian yang gagal dicoba lagi tiap 10 menit: sampai 6 kali untuk galat biasa, atau sampai tengah malam WIB kalau penyebabnya kuota habis. Pantau pemakaian teks lewat `/usage`, dan ganti model lewat `/setmodel <id>`.
 
 ## Gambar Berita dan altText
 

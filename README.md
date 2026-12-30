@@ -76,7 +76,7 @@ New on 09/25/2026:
 
 Every AI feature runs on Cloudflare Workers AI and its free 10,000 Neurons per day. If your selected model fails, the bot tries `@cf/aisingapore/gemma-sea-lion-v4-27b-it`, then `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. Voice notes are transcribed by Whisper, with Whisper Turbo as a fallback.
 
-When the daily quota runs out, AI features pause until it resets at 00:00 UTC, with no charge. A failed daily post is retried every 10 minutes. Check text usage with `/usage` and switch models with `/setmodel <id>`.
+When the daily quota runs out, AI features pause until it resets, with no charge. The official reset is 00:00 UTC, but it has been seen to take longer. The quota is shared by every Worker and local test on the same account. A failed daily post is retried every 10 minutes: up to 6 times for ordinary errors, or until midnight WIB when the quota is the cause. Check text usage with `/usage` and switch models with `/setmodel <id>`.
 
 ## News Images and Alt Text
 
